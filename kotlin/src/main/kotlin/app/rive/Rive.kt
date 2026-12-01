@@ -588,6 +588,24 @@ private fun Modifier.rivePointerInput(
         object : PointerInputModifier {
             override val pointerInputFilter: PointerInputFilter =
                 object : PointerInputFilter() {
+                    private val dispatcher = RivePointerInputDispatcher { type, id, position ->
+                        val pointerFunction = when (type) {
+                            PointerEventType.Press -> riveWorker::pointerDown
+                            PointerEventType.Release -> riveWorker::pointerUp
+                            PointerEventType.Exit -> riveWorker::pointerExit
+                            else -> riveWorker::pointerMove
+                        }
+                        pointerFunction(
+                            stateMachineHandle,
+                            fit,
+                            surfaceWidth.toFloat(),
+                            surfaceHeight.toFloat(),
+                            id,
+                            position.x,
+                            position.y,
+                        )
+                    }
+
                     override fun onPointerEvent(
                         pointerEvent: PointerEvent,
                         pass: PointerEventPass,
@@ -599,36 +617,18 @@ private fun Modifier.rivePointerInput(
 
                             activeStateMachine.unsettle()
 
-                            val pointerFunctions = when (pointerEvent.type) {
-                                PointerEventType.Move -> listOf(riveWorker::pointerMove)
-
-                                // Rive expects up and exit when a pointer is released along the Z
-                                // axis.
-                                PointerEventType.Release -> listOf(
-                                    riveWorker::pointerUp,
-                                    riveWorker::pointerExit,
-                                )
-
-                                PointerEventType.Press -> listOf(riveWorker::pointerDown)
-
-                                PointerEventType.Exit -> listOf(riveWorker::pointerExit)
+                            when (pointerEvent.type) {
+                                PointerEventType.Move,
+                                PointerEventType.Release,
+                                PointerEventType.Press,
+                                PointerEventType.Exit,
+                                -> Unit
 
                                 else -> return@traceSection
                             }
 
                             pointerEvent.changes.forEach { change ->
-                                val pointerPosition = change.position
-                                pointerFunctions.forEach { pointerFunction ->
-                                    pointerFunction(
-                                        stateMachineHandle,
-                                        fit,
-                                        surfaceWidth.toFloat(),
-                                        surfaceHeight.toFloat(),
-                                        change.id.value.toInt(),
-                                        pointerPosition.x,
-                                        pointerPosition.y,
-                                    )
-                                }
+                                dispatcher.onChange(pointerEvent.type, change)
                                 if (pointerInputMode == Consume) {
                                     change.consume()
                                 }
@@ -637,7 +637,11 @@ private fun Modifier.rivePointerInput(
                         }
                     }
 
-                    override fun onCancel() {}
+                    override fun onCancel() {
+                        activeStateMachine.unsettle()
+                        dispatcher.cancel()
+                        requestPausedFrame()
+                    }
 
                     override val shareWithSiblings: Boolean =
                         pointerInputMode == PassThrough
