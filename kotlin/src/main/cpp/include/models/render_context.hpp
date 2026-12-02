@@ -314,12 +314,16 @@ struct RenderContextVulkan : RenderContext
 
   /**
    * Sets the directory that persists compiled pipelines across launches, so
-   * later contexts skip most shader compilation. Empty disables it.
+   * later contexts skip most shader compilation. Empty disables it. PowerVR
+   * GPUs don't use it.
    */
   static void SetPipelineCacheDir(std::string dir);
 
   StartupResult initialize() override;
-  /** Starts common shader warmup on the owning worker thread. */
+  /**
+   * Starts common shader warmup on the owning worker thread. Does nothing on
+   * PowerVR GPUs.
+   */
   void precompileShaders() override;
   void destroy() override;
 
@@ -380,6 +384,11 @@ private:
   std::unique_ptr<rive_vkb::VulkanFrameSyncCoordinator> m_frameSyncCoordinator;
   const bool m_enableDebugNames;
   bool m_precompileShaders = false;
+  // Some PowerVR drivers crash compiling pipelines that shader warmup builds,
+  // and corrupt the pipeline cache when it's read during compilation, which
+  // crashes them then or in a later launch. Until the renderer avoids both,
+  // PowerVR GPUs skip warmup and the pipeline cache file.
+  bool m_isPowerVR = false;
   std::string m_pipelineCachePath;
   size_t m_savedPipelineCacheSize = 0;
   std::chrono::steady_clock::time_point m_nextPipelineCacheSave;

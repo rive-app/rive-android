@@ -26,6 +26,7 @@
 #endif
 #include "rive/renderer/vulkan/render_context_vulkan_impl.hpp"
 #include "rive/renderer/vulkan/render_target_vulkan.hpp"
+#include "rive/renderer/vulkan/vkutil.hpp"
 #include "rive_vk_bootstrap/vulkan_device.hpp"
 #include "rive_vk_bootstrap/vulkan_frame_sync_coordinator.hpp"
 #include "rive_vk_bootstrap/vulkan_headless_frame_synchronizer.hpp"
@@ -535,11 +536,32 @@ StartupResult RenderContextVulkan::initialize()
         "Failed to create Vulkan device"};
   }
 
+  auto getPhysicalDeviceProperties = m_instance->loadInstanceFunc<
+      PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
+  if (getPhysicalDeviceProperties == nullptr)
+  {
+    RiveLogE(TAG_RC, "Failed to load vkGetPhysicalDeviceProperties");
+  }
+  else
+  {
+    VkPhysicalDeviceProperties properties{};
+    getPhysicalDeviceProperties(m_device->vkPhysicalDevice(), &properties);
+    m_isPowerVR = properties.vendorID ==
+                  rive::gpu::vkutil::vendors::Imagination;
+  }
+
   {
     std::lock_guard lock(g_pipelineCacheDirMutex);
     if (!g_pipelineCacheDir.empty())
     {
-      m_pipelineCachePath = g_pipelineCacheDir + "/rive_vulkan_pipelines.bin";
+      if (m_isPowerVR)
+      {
+        RiveLogD(TAG_RC, "Skipping the Vulkan pipeline cache file on PowerVR");
+      }
+      else
+      {
+        m_pipelineCachePath = g_pipelineCacheDir + "/rive_vulkan_pipelines.bin";
+      }
     }
   }
   std::vector<uint8_t> pipelineCacheData;
@@ -609,6 +631,11 @@ StartupResult RenderContextVulkan::initialize()
 
 void RenderContextVulkan::precompileShaders()
 {
+  if (m_isPowerVR)
+  {
+    RiveLogD(TAG_RC, "Skipping Vulkan shader warmup on PowerVR");
+    return;
+  }
   m_precompileShaders = true;
   const auto interlockMode = riveContext->selectInterlockMode({});
   // RGBA8 is our preferred window format and fixed headless format. Warm

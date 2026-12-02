@@ -192,8 +192,8 @@ class CommandQueue internal constructor(
      * Warmup starts on the worker without waiting for compilation to finish. Creating the worker
      * ahead of its first draw gives compilation more time to complete. OpenGL requires driver
      * support for parallel shader compilation. Vulkan warms common target configurations and
-     * supplements them as surfaces are created. This does not guarantee a stall-free first frame
-     * or precompile GPU Canvas shaders.
+     * supplements them as surfaces are created. Vulkan temporarily skips warmup on PowerVR GPUs.
+     * This does not guarantee a stall-free first frame or precompile GPU Canvas shaders.
      *
      * @param precompileShaders Whether to start shader warmup. False preserves lazy compilation.
      * @param renderBackend Preferred backend, falling back to OpenGL if Vulkan cannot start.
@@ -245,6 +245,7 @@ class CommandQueue internal constructor(
      * @param enableGPUCanvas Whether this command queue can render GPU Canvas content.
      * @param precompileShaders Whether to queue background warmup of common Rive draw shaders.
      *    Requires parallel compilation support on OpenGL and does not warm GPU Canvas shaders.
+     *    Vulkan temporarily skips warmup on PowerVR GPUs.
      * @throws RiveInitializationException If the command queue cannot be created.
      */
     @ExperimentalDeferredRendering

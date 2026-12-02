@@ -38,8 +38,8 @@ const val RIVE_WORKER_TAG = "Rive/Worker"
  *    override this preference or restrict fallback.
  * @param precompileShaders Whether to start background warmup of common Rive draw shaders.
  *    Create the worker ahead of drawing to give compilation time to finish. Requires parallel
- *    compilation support on OpenGL and does not precompile GPU Canvas shaders. Changing this
- *    option recreates the worker.
+ *    compilation support on OpenGL and does not precompile GPU Canvas shaders. Vulkan
+ *    temporarily skips warmup on PowerVR GPUs. Changing this option recreates the worker.
  * @return The created [RiveWorker].
  * @throws RiveInitializationException If the Rive worker cannot be created for any reason.
  * @see RiveWorker
@@ -166,8 +166,8 @@ fun rememberRiveWorkerOrNull(
  * @param renderBackend Preferred render backend, with the same fallback as [rememberRiveWorker].
  * @param precompileShaders Whether to start background warmup of common Rive draw shaders.
  *    Create the worker ahead of drawing to give compilation time to finish. Requires parallel
- *    compilation support on OpenGL and does not precompile GPU Canvas shaders. Changing this
- *    option recreates the worker.
+ *    compilation support on OpenGL and does not precompile GPU Canvas shaders. Vulkan
+ *    temporarily skips warmup on PowerVR GPUs. Changing this option recreates the worker.
  * @return The created [RiveWorker].
  * @throws RiveInitializationException If the Rive worker cannot be created for any reason.
  */
