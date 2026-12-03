@@ -151,6 +151,8 @@ abstract class Renderer(
         }
     }
 
+    // Read and written on both the UI thread and the render thread.
+    @Volatile
     var isPlaying: Boolean = false
         private set
     var isAttached: Boolean = false
@@ -251,6 +253,12 @@ abstract class Renderer(
             sharedSurface = surface
 
             cppSetSurface(surface.surface, cppPointer)
+            // Native replacement leaves a stopped implementation, and start() below returns early
+            // when another thread's start has already set isPlaying. Check after queuing the swap,
+            // so that start is either seen here or queued after the swap.
+            if (isPlaying) {
+                cppStart(cppPointer)
+            }
             isAttached = true
         }
         start()

@@ -132,6 +132,48 @@ class RendererSurfaceLifecycleTest {
     }
 
     /**
+     * Verifies the replacement surface draws when a start lands between a surface callback's stop
+     * and its surface swap. The test runs the three steps in that order on one thread.
+     */
+    @Test
+    fun startBetweenStopAndSurfaceSwapDrawsReplacementSurface() {
+        // Initialize JNI before constructing the renderer.
+        testUtils.context
+        val firstTexture = SurfaceTexture(130)
+        val secondTexture = SurfaceTexture(131)
+        val firstSurface = SharedSurface(Surface(firstTexture))
+        val secondSurface = SharedSurface(Surface(secondTexture))
+        val replacementDrawn = CountDownLatch(1)
+        val renderer =
+            TestSurfaceRenderer().apply {
+                make()
+                setSurface(firstSurface)
+            }
+
+        try {
+            // RiveTextureView stops the renderer before it swaps surfaces.
+            renderer.stop()
+            // Stands in for a render thread start, such as one for a state machine input.
+            renderer.start()
+            renderer.drawAction = { replacementDrawn.countDown() }
+            renderer.setSurface(secondSurface)
+            renderer.doFrame(System.nanoTime())
+
+            assertTrue(
+                "The replacement surface never drew",
+                replacementDrawn.await(2, TimeUnit.SECONDS),
+            )
+        } finally {
+            renderer.delete()
+            assertTrue(renderer.disposed.await(2, TimeUnit.SECONDS))
+            firstSurface.release()
+            secondSurface.release()
+            firstTexture.release()
+            secondTexture.release()
+        }
+    }
+
+    /**
      * Verifies that released-Surface exceptions from both Canvas frame boundaries abort only their
      * current frames and leave the renderer worker able to draw a subsequent valid frame.
      */
