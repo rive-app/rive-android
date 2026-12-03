@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.target_version }}
+      pushed: ${{ steps.pushed.outputs.pushed }}
     permissions:
       id-token: write
       contents: write # allows release-it to pick up GITHUB_TOKEN
@@ -159,6 +160,13 @@ jobs:
           git config --local user.email 'hello@rive.app'
           git config --local user.name ${{ github.actor }}
 
+      # Release from a fresh branch at the dispatched commit. release-it pushes a branch
+      # with no upstream via --set-upstream, so the push can't be rejected when downstream
+      # sync moves the dispatched branch during setup, and the tag lands on the commit that
+      # gets built. sync-branch brings the release commits onto the dispatched branch.
+      - name: Create release branch
+        run: git checkout -b "release/${{ steps.release.outputs.target_version }}"
+
       # The validation step writes both versions to GITHUB_OUTPUT. GitHub resolves the expressions
       # below and supplies them to release-it as environment variables.
       - name: ${{ inputs.bump }} release - Bump version number, update changelog, push and tag
@@ -168,6 +176,24 @@ jobs:
           CURRENT_VERSION: ${{ steps.release.outputs.current_version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_VERSION: ${{ steps.release.outputs.target_version }}
+
+      # Once the release branch is on the remote, sync-branch has to bring it onto the
+      # dispatched branch even if a later step fails: release-it creating the GitHub release
+      # after the push, or the build or Maven upload below. Otherwise VERSION stays behind
+      # the tag and the next dispatch picks the existing tag. So this runs on failure too
+      # and checks the remote rather than the step result.
+      - name: Mark release pushed
+        id: pushed
+        if: ${{ always() }}
+        env:
+          BRANCH: release/${{ steps.release.outputs.target_version }}
+        run: |
+          remote="$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
+          if [ -n "$remote" ] && [ "$remote" = "$(git rev-parse HEAD)" ]; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$BRANCH is not on the remote at $(git rev-parse HEAD) (remote: ${remote:-none}); nothing to sync"
+          fi
 
       # Builds the release artifacts of the library, this depends on the TAGs set in release-it
       - name: Build Android
@@ -185,6 +211,51 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_KEY_CONTENTS }}
+
+  sync-branch:
+    name: Bring release commits onto ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    needs: publish
+    # Runs after a failed build or upload too, as long as release-it pushed (see "Mark
+    # release pushed").
+    if: ${{ always() && needs.publish.outputs.pushed == 'true' }}
+    env:
+      BRANCH: release/${{ needs.publish.outputs.tag }}
+      TARGET: ${{ github.ref_name }}
+    steps:
+      - name: Check out release branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.PAT_GITHUB }}
+
+      - name: Git config
+        run: |
+          git config --local user.email 'hello@rive.app'
+          git config --local user.name ${{ github.actor }}
+
+      # Fast-forwards the target when nothing landed during the release (same history as
+      # before); otherwise merges, which keeps the tagged commit in the target's history.
+      # Retries if downstream sync moves the target between fetch and push.
+      - name: Merge target and push
+        run: |
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "$TARGET"
+            if ! git merge --no-edit "origin/$TARGET"; then
+              git merge --abort
+              echo "::error::Release commits conflict with $TARGET; $BRANCH is kept for a manual merge"
+              exit 1
+            fi
+            if git push origin "HEAD:$TARGET"; then
+              git push origin --delete "$BRANCH"
+              exit 0
+            fi
+            echo "$TARGET moved during push (attempt $attempt), retrying"
+            sleep $((attempt * 10))
+          done
+          echo "::error::Could not push release commits to $TARGET; $BRANCH is kept for a manual merge"
+          exit 1
 
   publish-api-docs:
     needs: publish
