@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -573,6 +574,7 @@ private fun Modifier.riveFocus(
  * @param requestPausedFrame Requests a zero-delta frame after external input while paused.
  * @return This modifier with Rive pointer input appended when [stateMachine] is available.
  */
+@Composable
 private fun Modifier.rivePointerInput(
     riveWorker: RiveWorker,
     stateMachine: StateMachine?,
@@ -583,11 +585,33 @@ private fun Modifier.rivePointerInput(
     requestPausedFrame: () -> Unit,
 ): Modifier {
     val activeStateMachine = stateMachine ?: return this
+    // Compose can replace the filter during a gesture. Its successor still needs the last
+    // position of each pointer to send exits if Android cancels the gesture.
+    val activePointers = remember(activeStateMachine) { mutableMapOf<Int, Offset>() }
     val stateMachineHandle = activeStateMachine.stateMachineHandle
     return then(
         object : PointerInputModifier {
             override val pointerInputFilter: PointerInputFilter =
                 object : PointerInputFilter() {
+                    private val dispatcher =
+                        RivePointerInputDispatcher(activePointers) { type, id, position ->
+                            val pointerFunction = when (type) {
+                                PointerEventType.Press -> riveWorker::pointerDown
+                                PointerEventType.Release -> riveWorker::pointerUp
+                                PointerEventType.Exit -> riveWorker::pointerExit
+                                else -> riveWorker::pointerMove
+                            }
+                            pointerFunction(
+                                stateMachineHandle,
+                                fit,
+                                surfaceWidth.toFloat(),
+                                surfaceHeight.toFloat(),
+                                id,
+                                position.x,
+                                position.y,
+                            )
+                        }
+
                     override fun onPointerEvent(
                         pointerEvent: PointerEvent,
                         pass: PointerEventPass,
@@ -599,36 +623,18 @@ private fun Modifier.rivePointerInput(
 
                             activeStateMachine.unsettle()
 
-                            val pointerFunctions = when (pointerEvent.type) {
-                                PointerEventType.Move -> listOf(riveWorker::pointerMove)
-
-                                // Rive expects up and exit when a pointer is released along the Z
-                                // axis.
-                                PointerEventType.Release -> listOf(
-                                    riveWorker::pointerUp,
-                                    riveWorker::pointerExit,
-                                )
-
-                                PointerEventType.Press -> listOf(riveWorker::pointerDown)
-
-                                PointerEventType.Exit -> listOf(riveWorker::pointerExit)
+                            when (pointerEvent.type) {
+                                PointerEventType.Move,
+                                PointerEventType.Release,
+                                PointerEventType.Press,
+                                PointerEventType.Exit,
+                                -> Unit
 
                                 else -> return@traceSection
                             }
 
                             pointerEvent.changes.forEach { change ->
-                                val pointerPosition = change.position
-                                pointerFunctions.forEach { pointerFunction ->
-                                    pointerFunction(
-                                        stateMachineHandle,
-                                        fit,
-                                        surfaceWidth.toFloat(),
-                                        surfaceHeight.toFloat(),
-                                        change.id.value.toInt(),
-                                        pointerPosition.x,
-                                        pointerPosition.y,
-                                    )
-                                }
+                                dispatcher.onChange(pointerEvent.type, change)
                                 if (pointerInputMode == Consume) {
                                     change.consume()
                                 }
@@ -637,7 +643,19 @@ private fun Modifier.rivePointerInput(
                         }
                     }
 
-                    override fun onCancel() {}
+                    override fun onCancel() {
+                        if (activePointers.isEmpty()) return
+                        try {
+                            riveWorker.checkOpen()
+                            activeStateMachine.unsettle()
+                            dispatcher.cancel()
+                        } catch (_: RiveResourceClosedException) {
+                            // Teardown can close the gesture's owner before Compose cancels input.
+                            activePointers.clear()
+                            return
+                        }
+                        requestPausedFrame()
+                    }
 
                     override val shareWithSiblings: Boolean =
                         pointerInputMode == PassThrough
