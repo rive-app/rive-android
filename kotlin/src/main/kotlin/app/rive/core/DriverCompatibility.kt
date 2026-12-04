@@ -61,3 +61,51 @@ private fun isAffectedSecurityPatch(securityPatch: String?): Boolean {
     // Fixed-width, validated ISO dates sort chronologically without depending on the timezone.
     return securityPatch >= "2026-08-01"
 }
+
+/**
+ * Identifies devices whose Vulkan driver crashes before native renderer initialization completes.
+ *
+ * HONOR devices on Android 14 (API 34) and newer crash inside vendor libGamesAware.so hooked into
+ * vkCreateInstance. HUAWEI and HONOR devices on Android 10 (API 29) crash inside
+ * libiGraphicsCore.huawei.so during vkCreateDevice. Both crashes happen before Rive can inspect
+ * physical device properties in RenderContextVulkanImpl.MakeContext, so Vulkan must be disabled
+ * before instance creation. Older HONOR devices may report HUAWEI as the manufacturer, so both
+ * manufacturer and brand are checked. Keep protection across OTAs until fixed firmware is verified.
+ *
+ * @param manufacturer Device manufacturer.
+ * @param brand Device brand.
+ * @param sdkInt Android API level to evaluate.
+ * @return Whether the Rive Vulkan renderer is prohibited by the compatibility policy.
+ */
+internal fun hasKnownVulkanDriverIssue(
+    manufacturer: String? = Build.MANUFACTURER,
+    brand: String? = Build.BRAND,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Boolean {
+    // Vendor libGamesAware.so crashes inside vkCreateInstance on HONOR API 34 and newer.
+    if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        matchesDeviceVendor(manufacturer, brand, "HONOR")
+    ) {
+        return true
+    }
+
+    // Vendor libiGraphicsCore.huawei.so crashes inside vkCreateDevice on API 29.
+    if (sdkInt == Build.VERSION_CODES.Q &&
+        matchesDeviceVendor(manufacturer, brand, "HUAWEI", "HONOR")
+    ) {
+        return true
+    }
+
+    return false
+}
+
+/**
+ * Checks whether either device vendor field matches one of the given vendor names, ignoring case.
+ */
+private fun matchesDeviceVendor(
+    manufacturer: String?,
+    brand: String?,
+    vararg vendors: String,
+): Boolean = vendors.any { vendor ->
+    manufacturer.equals(vendor, ignoreCase = true) || brand.equals(vendor, ignoreCase = true)
+}
