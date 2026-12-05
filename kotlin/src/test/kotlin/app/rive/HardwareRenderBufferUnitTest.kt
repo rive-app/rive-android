@@ -316,6 +316,18 @@ class HardwareRenderBufferUnitTest : FunSpec({
         verify(exactly = 2) { subject.worker.draw(any(), any(), any(), any(), any()) }
     }
 
+    test("isAwaitingFirstFrame tracks pending first frame until publication") {
+        val subject = HardwareRenderBufferSubject(firstFrameTimeoutMillis = 60_000L)
+
+        subject.buffer.isAwaitingFirstFrame shouldBe false
+
+        subject.buffer.render(subject.artboard, subject.stateMachine)
+        subject.buffer.isAwaitingFirstFrame shouldBe true
+
+        subject.source.emitFrame(testBitmap())
+        subject.buffer.isAwaitingFirstFrame shouldBe false
+    }
+
     test("Consume returns null before a frame is published") {
         val subject = HardwareRenderBufferSubject()
 

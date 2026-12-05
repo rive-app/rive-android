@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.isActive
@@ -734,6 +735,21 @@ class RiveCanvasSession private constructor(
                                     riveWorker.renderContextStatus.first { status ->
                                         status == RenderContextStatus.Ready
                                     }
+                                }
+                                lastFrameTimeNs = 0L
+                                continue
+                            }
+                            val awaitingFirstFrame = renderBuffer?.isAwaitingFirstFrame == true
+                            // Keep frame ticking while awaiting the first frame so
+                            // checkFrameProduction() still catches timeouts.
+                            if (stateMachine.settled.value && !awaitingFirstFrame) {
+                                traceSection("Rive/Frame/SettledSuspend") {
+                                    combine(
+                                        stateMachine.settled,
+                                        riveWorker.renderContextStatus,
+                                    ) { settled, status ->
+                                        !settled || status != RenderContextStatus.Ready
+                                    }.first { it }
                                 }
                                 lastFrameTimeNs = 0L
                                 continue

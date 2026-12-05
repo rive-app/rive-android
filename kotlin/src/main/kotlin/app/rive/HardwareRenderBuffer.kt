@@ -171,6 +171,13 @@ class HardwareRenderBuffer private constructor(
     /** When [render] was first called, from [System.nanoTime], or 0 before that. */
     private var firstRenderTimeNs = 0L
 
+    /**
+     * Whether at least one [render] call has been submitted and the first hardware frame has not
+     * yet been published.
+     */
+    internal val isAwaitingFirstFrame: Boolean
+        get() = firstRenderTimeNs != 0L && !firstFramePublished
+
     @Volatile
     private var imageReaderFailure: Throwable? = null
 
