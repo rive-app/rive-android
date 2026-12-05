@@ -634,9 +634,9 @@ class RiveCanvasSession private constructor(
      * If the session is closed while this is running, the loop will exit, the function will return,
      * and the session will stop advancing and rendering frames.
      *
-     * The loop also stops advancing and rendering while the worker's
+     * The loop pauses advancing and rendering while the worker's
      * [renderContextStatus][app.rive.core.CommandQueue.renderContextStatus] is not
-     * [RenderContextStatus.Ready], for example after the render context is lost.
+     * [RenderContextStatus.Ready], and throws [RiveRenderException] if the render context is lost.
      *
      * Ensure [setRegion] has been called with a valid region before calling this. Without a valid
      * region, the state machine will not be advanced and no frames will be rendered.
@@ -648,8 +648,8 @@ class RiveCanvasSession private constructor(
      *    has been closed, or if the owning Rive worker has been disposed.
      * @throws IllegalStateException If this session is already playing or the state machine is no
      *    longer registered with its worker.
-     * @throws RiveRenderException If hardware first-frame publication times out or image
-     *    acquisition fails.
+     * @throws RiveRenderException If hardware first frame publication times out, image acquisition
+     *    fails, or the render context is lost.
      * @throws CancellationException If the coroutine is cancelled while playing.
      */
     @MainThread
@@ -727,12 +727,16 @@ class RiveCanvasSession private constructor(
                         val loopTicker = ticker.withImmediateFirstFrame()
 
                         while (isActive && !closer.closed) {
-                            if (riveWorker.renderContextStatus.value != RenderContextStatus.Ready) {
-                                // Rive cannot render without a render context, so wait here
-                                // instead of attempting frames.
+                            val contextStatus = riveWorker.renderContextStatus.value
+                            if (contextStatus == RenderContextStatus.Lost) {
+                                throw RiveRenderException("Rive render context was lost")
+                            }
+                            if (contextStatus != RenderContextStatus.Ready) {
+                                // Rive cannot render without a ready render context, so wait here
+                                // for the status to change instead of attempting frames.
                                 traceSection("Rive/Frame/RenderContextSuspend") {
                                     riveWorker.renderContextStatus.first { status ->
-                                        status == RenderContextStatus.Ready
+                                        status != contextStatus
                                     }
                                 }
                                 lastFrameTimeNs = 0L
@@ -743,7 +747,13 @@ class RiveCanvasSession private constructor(
                                     return@withFrame
                                 }
                                 // The render context can be lost while this loop waits for a
-                                // frame. The check at the top of the loop then suspends it.
+                                // frame. Throw immediately if lost, or return to let the check
+                                // at the top of the loop suspend if not ready.
+                                if (riveWorker.renderContextStatus.value ==
+                                    RenderContextStatus.Lost
+                                ) {
+                                    throw RiveRenderException("Rive render context was lost")
+                                }
                                 if (riveWorker.renderContextStatus.value !=
                                     RenderContextStatus.Ready
                                 ) {
