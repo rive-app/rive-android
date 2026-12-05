@@ -1070,11 +1070,28 @@ class ViewModelInstance internal constructor(
 sealed interface ViewModelSource {
     /** A specific view model by [name][viewModelName]. */
     @JvmInline
-    value class Named(val viewModelName: String) : ViewModelSource
+    value class Named(val viewModelName: String) : ViewModelSource {
+        // Overridden so the class keeps the static `-impl` methods that Kotlin 2.2+ clients call.
+        // Inherited JVM default methods don't get them.
+        override fun blankInstance(): ViewModelInstanceSource = super.blankInstance()
+
+        override fun defaultInstance(): ViewModelInstanceSource = super.defaultInstance()
+
+        override fun namedInstance(instanceName: String): ViewModelInstanceSource =
+            super.namedInstance(instanceName)
+    }
 
     /** The default view model for the given [artboard]. */
     @JvmInline
-    value class DefaultForArtboard(val artboard: Artboard) : ViewModelSource
+    value class DefaultForArtboard(val artboard: Artboard) : ViewModelSource {
+        // Overridden for the same reason as in Named.
+        override fun blankInstance(): ViewModelInstanceSource = super.blankInstance()
+
+        override fun defaultInstance(): ViewModelInstanceSource = super.defaultInstance()
+
+        override fun namedInstance(instanceName: String): ViewModelInstanceSource =
+            super.namedInstance(instanceName)
+    }
 
     /**
      * A view model instance with default initialized properties.
