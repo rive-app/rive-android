@@ -494,16 +494,22 @@ class RiveDataBindingTest {
     }
 
     @Test
-    fun reassign_nested_instance_failure() {
-        // The empty VM doesn't share the same properties as the nested VM and so will throw when assigned
+    fun reassign_nested_instance_of_another_view_model() {
+        // A nested property takes an instance of any view model, not only its declared one
         val nestedEmptyVM = view.controller.file?.getViewModelByName("Empty VM")!!
         val vmiBlank = nestedEmptyVM.createBlankInstance()
 
-        assertFailsWith<ViewModelException> {
-            vmi.setInstanceProperty("Test Nested", vmiBlank)
-        }
+        vmi.setInstanceProperty("Test Nested", vmiBlank)
 
-        // A valid instance assigned to an invalid path will also throw
+        // The empty VM has none of the nested VM's properties
+        assertFailsWith<ViewModelException> {
+            vmi.getNumberProperty("Test Nested/Nested Number")
+        }
+    }
+
+    @Test
+    fun reassign_nested_instance_failure() {
+        // A valid instance assigned to an invalid path will throw
         val nestedAltVM = view.controller.file?.getViewModelByName("Nested VM")!!
         val vmiAlt = nestedAltVM.createInstanceFromName("Alternate Nested")
         vmi.setInstanceProperty("Test Nested", vmiAlt)

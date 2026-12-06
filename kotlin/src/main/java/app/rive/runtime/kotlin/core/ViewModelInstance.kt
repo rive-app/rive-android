@@ -341,10 +341,10 @@ class ViewModelInstance internal constructor(
      * @param path The path to the property. Normally this is just the name of the property, but if
      *    it is in a nested [ViewModelInstance], you can refer to it from a higher level with /
      *    characters as delimiters, e.g. "My Nested VM Property/My Nested Number Property".
-     * @param instance The new instance to set.
-     * @throws ViewModelException If the new instance is incompatible with the property's view model
-     *    definition, i.e. it does not have the same properties defined; or if the property path
-     *    does not refer to a valid property.
+     * @param instance The new instance to set. It may be an instance of any view model, not only
+     *    the one the property was defined with.
+     * @throws ViewModelException If the property path does not refer to a valid view model
+     *    property.
      */
     @Throws(ViewModelException::class)
     fun setInstanceProperty(path: String, instance: ViewModelInstance) {
@@ -362,7 +362,7 @@ class ViewModelInstance internal constructor(
                     instance.cppPointer
                 )
             ) {
-                throw ViewModelException("Property not found: $path; or instance is incompatible.")
+                throw ViewModelException("View model property not found: $path")
             }
 
             // The parent keeps the assigned instance alive while it is cached, and releases the one
