@@ -13,7 +13,6 @@ import app.rive.core.ImageReaderSurface
 import app.rive.core.RiveSurface
 import app.rive.core.RiveWorker
 import app.rive.core.traceSection
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Supplies hardware bitmap frames and the Rive surface into which those frames are rendered.
@@ -75,40 +74,42 @@ internal class SharedImageReaderThread(
     },
     private val handlerFactory: (HandlerThread) -> Handler = { Handler(it.looper) },
 ) {
-    private var thread: HandlerThread? = null
-    private var handler: Handler? = null
+    private class ActiveThread(val thread: HandlerThread, val handler: Handler)
+
+    private val lock = Any()
+    private var active: ActiveThread? = null
     private var refCount = 0
 
     /** Acquires a shared callback [Handler], starting a new [HandlerThread] when needed. */
-    @Synchronized
-    fun acquire(): Handler {
-        if (thread?.isAlive != true || handler == null) {
-            val created = threadFactory()
-            handler = try {
-                handlerFactory(created)
-            } catch (failure: Throwable) {
-                created.quitSafely()
-                throw failure
-            }
-            thread = created
-        }
+    fun acquire(): Handler = synchronized(lock) {
+        val current = active?.takeIf { it.thread.isAlive } ?: startThread().also { active = it }
         refCount++
-        return checkNotNull(handler)
+        current.handler
     }
 
     /** Releases a shared callback reference and quits the thread when the last reference drops. */
     fun release() {
-        val threadToQuit = synchronized(this) {
-            if (refCount <= 0) return
+        val threadToQuit = synchronized(lock) {
+            check(refCount > 0) { "SharedImageReaderThread released without a matching acquire" }
             refCount--
             if (refCount == 0) {
-                handler = null
-                thread.also { thread = null }
+                active?.thread.also { active = null }
             } else {
                 null
             }
         }
         threadToQuit?.quitSafely()
+    }
+
+    private fun startThread(): ActiveThread {
+        val thread = threadFactory()
+        val handler = try {
+            handlerFactory(thread)
+        } catch (failure: Throwable) {
+            thread.quitSafely()
+            throw failure
+        }
+        return ActiveThread(thread, handler)
     }
 }
 
@@ -177,10 +178,7 @@ internal class AndroidHardwareFrameSource internal constructor(
 
     private val srgbColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
     private val callbackLock = Any()
-
-    @Volatile
     private var stopped = false
-    private val threadReleased = AtomicBoolean(false)
 
     @Volatile
     private var listener: HardwareFrameSource.Listener? = null
@@ -200,13 +198,15 @@ internal class AndroidHardwareFrameSource internal constructor(
     }
 
     override fun stop() {
-        stopped = true
+        var shouldRelease = false
         try {
             synchronized(callbackLock) {
+                shouldRelease = !stopped
+                stopped = true
                 setListener(null)
             }
         } finally {
-            if (threadReleased.compareAndSet(false, true)) {
+            if (shouldRelease) {
                 releaseThread()
             }
         }

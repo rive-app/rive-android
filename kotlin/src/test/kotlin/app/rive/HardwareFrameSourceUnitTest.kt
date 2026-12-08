@@ -59,15 +59,12 @@ class HardwareFrameSourceUnitTest : FunSpec({
     }
 
     test("SharedImageReaderThread starts a fresh thread after full release or dead thread") {
-        var secondAlive = true
         val threads = mutableListOf<HandlerThread>()
-        val pool = createTestThreadPool(threads) { index ->
-            if (index == 1) ({ secondAlive }) else ({ true })
-        }
+        val pool = createTestThreadPool(threads)
         pool.acquire()
         pool.release()
         val liveHandler = pool.acquire()
-        secondAlive = false
+        every { threads[1].isAlive } returns false
 
         val replacementHandler = pool.acquire()
         pool.release()
@@ -176,12 +173,10 @@ class HardwareFrameSourceUnitTest : FunSpec({
 private fun createTestThreadPool(
     threads: MutableList<HandlerThread>,
     handlerFactory: (HandlerThread) -> Handler = { mockk(relaxed = true) },
-    aliveForIndex: (Int) -> () -> Boolean = { { true } },
 ): SharedImageReaderThread = SharedImageReaderThread(
     threadFactory = {
-        val alive = aliveForIndex(threads.size)
         mockk<HandlerThread>(relaxed = true).apply {
-            every { isAlive } answers { alive() }
+            every { isAlive } returns true
             every { quitSafely() } returns true
             threads.add(this)
         }
