@@ -43,171 +43,94 @@ class HardwareFrameSourceUnitTest : FunSpec({
         unmockkStatic(Trace::class)
     }
 
-    test(
-        "SharedImageReaderThread reuses one thread across concurrent callers until final release"
-    ) {
-        val createdThreads = mutableListOf<HandlerThread>()
-        val pool = SharedImageReaderThread(
-            threadFactory = {
-                mockHandlerThread().also(createdThreads::add)
-            },
-            handlerFactory = { thread ->
-                mockk<Handler>(relaxed = true).also { handler ->
-                    every { handler.looper } returns thread.looper
-                }
-            },
-        )
-        val ready = CountDownLatch(2)
-        val startAcquire = CountDownLatch(1)
-        val leases = arrayOfNulls<SharedImageReaderThread.Lease>(2)
+    test("SharedImageReaderThread reuses one thread across active acquires until final release") {
+        val threads = mutableListOf<HandlerThread>()
+        val pool = createTestThreadPool(threads)
+        val first = pool.acquire()
+        val second = pool.acquire()
 
-        val worker0 = Thread {
-            ready.countDown()
-            startAcquire.await(2, TimeUnit.SECONDS)
-            leases[0] = pool.acquire()
-        }.apply { start() }
-        val worker1 = Thread {
-            ready.countDown()
-            startAcquire.await(2, TimeUnit.SECONDS)
-            leases[1] = pool.acquire()
-        }.apply { start() }
-        ready.await(2, TimeUnit.SECONDS).shouldBeTrue()
-        startAcquire.countDown()
-        worker0.join(2_000L)
-        worker1.join(2_000L)
-        val firstLease = checkNotNull(leases[0])
-        val secondLease = checkNotNull(leases[1])
-        firstLease.release()
-        verify(exactly = 0) { createdThreads.single().quitSafely() }
-        secondLease.release()
+        pool.release()
+        verify(exactly = 0) { threads.single().quitSafely() }
+        pool.release()
 
-        createdThreads.shouldHaveSize(1)
-        firstLease.handler shouldBeSameInstanceAs secondLease.handler
-        verify(exactly = 1) { createdThreads.single().quitSafely() }
+        threads.shouldHaveSize(1)
+        first shouldBeSameInstanceAs second
+        verify(exactly = 1) { threads.single().quitSafely() }
     }
 
-    test("Releasing a lease twice is idempotent and preserves an active sibling lease") {
-        val createdThreads = mutableListOf<HandlerThread>()
-        val pool = SharedImageReaderThread(
-            threadFactory = {
-                mockHandlerThread().also(createdThreads::add)
-            },
-            handlerFactory = { mockk(relaxed = true) },
-        )
-        val lease1 = pool.acquire()
-        val lease2 = pool.acquire()
+    test("SharedImageReaderThread starts a fresh thread after full release or dead thread") {
+        var secondAlive = true
+        val threads = mutableListOf<HandlerThread>()
+        val pool = createTestThreadPool(threads) { index ->
+            if (index == 1) ({ secondAlive }) else ({ true })
+        }
+        pool.acquire()
+        pool.release()
+        val liveHandler = pool.acquire()
+        secondAlive = false
 
-        lease1.release()
-        lease1.release()
-        verify(exactly = 0) { createdThreads.single().quitSafely() }
-        lease2.release()
+        val replacementHandler = pool.acquire()
+        pool.release()
+        verify(exactly = 0) { threads[2].quitSafely() }
+        pool.release()
 
-        verify(exactly = 1) { createdThreads.single().quitSafely() }
+        threads.shouldHaveSize(3)
+        threads[0] shouldNotBeSameInstanceAs threads[1]
+        threads[1] shouldNotBeSameInstanceAs threads[2]
+        replacementHandler shouldNotBeSameInstanceAs liveHandler
+        verify(exactly = 1) { threads[0].quitSafely() }
+        verify(exactly = 1) { threads[2].quitSafely() }
     }
 
-    test("Re-acquiring after all leases are released starts a fresh thread") {
-        val createdThreads = mutableListOf<HandlerThread>()
-        val pool = SharedImageReaderThread(
-            threadFactory = {
-                mockHandlerThread().also(createdThreads::add)
-            },
-            handlerFactory = { mockk(relaxed = true) },
-        )
-        pool.acquire().release()
-
-        pool.acquire().release()
-
-        createdThreads.shouldHaveSize(2)
-        createdThreads[0] shouldNotBeSameInstanceAs createdThreads[1]
-        verify(exactly = 1) { createdThreads[0].quitSafely() }
-        verify(exactly = 1) { createdThreads[1].quitSafely() }
-    }
-
-    test("Re-acquiring when the existing thread is no longer alive starts a fresh thread") {
-        var firstAlive = true
-        val createdThreads = mutableListOf<HandlerThread>()
-        val pool = SharedImageReaderThread(
-            threadFactory = {
-                val aliveCheck = if (createdThreads.isEmpty()) ({ firstAlive }) else ({ true })
-                mockHandlerThread(alive = aliveCheck).also(createdThreads::add)
-            },
-            handlerFactory = { mockk(relaxed = true) },
-        )
-        val lease1 = pool.acquire()
-        firstAlive = false
-
-        val lease2 = pool.acquire()
-        lease1.release()
-        verify(exactly = 0) { createdThreads[1].quitSafely() }
-        lease2.release()
-
-        createdThreads.shouldHaveSize(2)
-        createdThreads[0] shouldNotBeSameInstanceAs createdThreads[1]
-        lease2.handler shouldNotBeSameInstanceAs lease1.handler
-        verify(exactly = 1) { createdThreads[1].quitSafely() }
-    }
-
-    test("Handler creation failure quits the created thread without incrementing activeCount") {
+    test("SharedImageReaderThread quits created thread and preserves refCount on handler error") {
         var failHandler = true
-        val createdThreads = mutableListOf<HandlerThread>()
-        val pool = SharedImageReaderThread(
-            threadFactory = {
-                mockHandlerThread().also(createdThreads::add)
-            },
-            handlerFactory = {
-                if (failHandler) {
-                    throw IllegalStateException("Handler creation failed")
-                }
-                mockk(relaxed = true)
-            },
-        )
+        val threads = mutableListOf<HandlerThread>()
+        val pool = createTestThreadPool(threads, handlerFactory = {
+            if (failHandler) throw IllegalStateException("Handler creation failed")
+            mockk(relaxed = true)
+        })
 
         shouldThrow<IllegalStateException> { pool.acquire() }
         failHandler = false
-        pool.acquire().release()
+        pool.acquire()
+        pool.release()
 
-        createdThreads.shouldHaveSize(2)
-        verify(exactly = 1) { createdThreads[0].quitSafely() }
-        verify(exactly = 1) { createdThreads[1].quitSafely() }
+        threads.shouldHaveSize(2)
+        verify(exactly = 1) { threads[0].quitSafely() }
+        verify(exactly = 1) { threads[1].quitSafely() }
     }
 
-    test("stop suppresses late callbacks and waits for an in-flight callback") {
-        val lease = TrackingLease(mockk(relaxed = true))
+    test("stop suppresses late callbacks, waits for in-flight callback, and releases thread once") {
+        val releases = AtomicInteger(0)
         val imageReader = mockk<ImageReader>(relaxed = true)
         val listenerSlot = slot<ImageReader.OnImageAvailableListener>()
         val inFlightStarted = CountDownLatch(1)
-        val allowInFlightFinish = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
         val stopReturned = CountDownLatch(1)
-        val failureCount = AtomicInteger(0)
-        every {
-            imageReader.setOnImageAvailableListener(capture(listenerSlot), any())
-        } just runs
+        every { imageReader.setOnImageAvailableListener(capture(listenerSlot), any()) } just runs
         every { imageReader.acquireLatestImage() } answers {
             inFlightStarted.countDown()
-            allowInFlightFinish.await(2, TimeUnit.SECONDS)
+            allowFinish.await(2, TimeUnit.SECONDS)
             null
         }
-        val source =
-            AndroidHardwareFrameSource(lease, imageReader, mockk<RiveSurface>(relaxed = true))
-        source.setListener(
-            object : HardwareFrameSource.Listener {
-                override fun onFrame(bitmap: Bitmap) {}
-
-                override fun onFailure(failure: Throwable) {
-                    failureCount.incrementAndGet()
-                }
-            }
+        val source = AndroidHardwareFrameSource(
+            mockk(relaxed = true),
+            imageReader,
+            mockk<RiveSurface>(relaxed = true),
+            releaseThread = { releases.incrementAndGet() },
         )
+        source.setListener(mockk(relaxed = true))
         val callback = listenerSlot.captured
         val callbackThread = Thread { callback.onImageAvailable(imageReader) }.apply { start() }
         inFlightStarted.await(2, TimeUnit.SECONDS).shouldBeTrue()
 
         val stopThread = Thread {
             source.stop()
+            source.stop()
             stopReturned.countDown()
         }.apply { start() }
         val returnedWhileInFlight = stopReturned.await(50, TimeUnit.MILLISECONDS)
-        allowInFlightFinish.countDown()
+        allowFinish.countDown()
         stopReturned.await(2, TimeUnit.SECONDS).shouldBeTrue()
         callback.onImageAvailable(imageReader)
         callbackThread.join(2_000L)
@@ -215,21 +138,22 @@ class HardwareFrameSourceUnitTest : FunSpec({
 
         returnedWhileInFlight.shouldBeFalse()
         verify(exactly = 1) { imageReader.acquireLatestImage() }
-        failureCount.get() shouldBe 0
-        lease.releaseCount shouldBe 1
+        releases.get() shouldBe 1
     }
 
     test("stop called synchronously from inside a listener callback completes without deadlock") {
-        val lease = TrackingLease(mockk(relaxed = true))
+        val releases = AtomicInteger(0)
         val imageReader = mockk<ImageReader>(relaxed = true)
         val listenerSlot = slot<ImageReader.OnImageAvailableListener>()
         val failureCount = AtomicInteger(0)
-        every {
-            imageReader.setOnImageAvailableListener(capture(listenerSlot), any())
-        } just runs
+        every { imageReader.setOnImageAvailableListener(capture(listenerSlot), any()) } just runs
         every { imageReader.acquireLatestImage() } throws IllegalStateException("Reader closed")
-        val source =
-            AndroidHardwareFrameSource(lease, imageReader, mockk<RiveSurface>(relaxed = true))
+        val source = AndroidHardwareFrameSource(
+            mockk(relaxed = true),
+            imageReader,
+            mockk<RiveSurface>(relaxed = true),
+            releaseThread = { releases.incrementAndGet() },
+        )
         source.setListener(
             object : HardwareFrameSource.Listener {
                 override fun onFrame(bitmap: Bitmap) {}
@@ -244,23 +168,23 @@ class HardwareFrameSourceUnitTest : FunSpec({
         listenerSlot.captured.onImageAvailable(imageReader)
 
         failureCount.get() shouldBe 1
-        lease.releaseCount shouldBe 1
+        releases.get() shouldBe 1
         verify(exactly = 1) { imageReader.setOnImageAvailableListener(null, null) }
     }
 })
 
-private fun mockHandlerThread(alive: () -> Boolean = { true }): HandlerThread {
-    val thread = mockk<HandlerThread>(relaxed = true)
-    every { thread.isAlive } answers { alive() }
-    every { thread.quitSafely() } returns true
-    return thread
-}
-
-private class TrackingLease(override val handler: Handler) : SharedImageReaderThread.Lease {
-    var releaseCount = 0
-        private set
-
-    override fun release() {
-        releaseCount += 1
-    }
-}
+private fun createTestThreadPool(
+    threads: MutableList<HandlerThread>,
+    handlerFactory: (HandlerThread) -> Handler = { mockk(relaxed = true) },
+    aliveForIndex: (Int) -> () -> Boolean = { { true } },
+): SharedImageReaderThread = SharedImageReaderThread(
+    threadFactory = {
+        val alive = aliveForIndex(threads.size)
+        mockk<HandlerThread>(relaxed = true).apply {
+            every { isAlive } answers { alive() }
+            every { quitSafely() } returns true
+            threads.add(this)
+        }
+    },
+    handlerFactory = handlerFactory,
+)

@@ -68,90 +68,57 @@ internal fun interface HardwareFrameSourceFactory {
     fun create(width: Int, height: Int, riveWorker: RiveWorker): HardwareFrameSource
 }
 
-/**
- * Reference counted shared [HandlerThread] for [AndroidHardwareFrameSource] [ImageReader] callbacks.
- */
+/** Reference counted shared [HandlerThread] for [AndroidHardwareFrameSource] callbacks. */
 internal class SharedImageReaderThread(
     private val threadFactory: () -> HandlerThread = {
         HandlerThread("Rive/ImageReader").apply { start() }
     },
-    private val handlerFactory: (HandlerThread) -> Handler = { thread ->
-        Handler(thread.looper)
-    },
+    private val handlerFactory: (HandlerThread) -> Handler = { Handler(it.looper) },
 ) {
-    /** Lease keeping the shared [HandlerThread] alive until [release] is called. */
-    internal interface Lease {
-        /** Handler bound to the shared [HandlerThread]'s looper. */
-        val handler: Handler
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var refCount = 0
 
-        /** Releases this lease, quitting the shared thread when the last lease is released. */
-        fun release()
+    /** Acquires a shared callback [Handler], starting a new [HandlerThread] when needed. */
+    @Synchronized
+    fun acquire(): Handler {
+        if (thread?.isAlive != true || handler == null) {
+            val created = threadFactory()
+            handler = try {
+                handlerFactory(created)
+            } catch (failure: Throwable) {
+                created.quitSafely()
+                throw failure
+            }
+            thread = created
+        }
+        refCount++
+        return checkNotNull(handler)
     }
 
-    private val lock = Any()
-    private var sharedThread: HandlerThread? = null
-    private var sharedHandler: Handler? = null
-    private var activeCount = 0
-
-    /** Acquires a [Lease] backed by a live shared [HandlerThread], starting one if needed. */
-    fun acquire(): Lease {
-        val handler = synchronized(lock) {
-            val existingThread = sharedThread
-            val existingHandler = sharedHandler
-            val resolvedHandler = if (
-                existingThread != null &&
-                existingHandler != null &&
-                existingThread.isAlive
-            ) {
-                existingHandler
+    /** Releases a shared callback reference and quits the thread when the last reference drops. */
+    fun release() {
+        val threadToQuit = synchronized(this) {
+            if (refCount <= 0) return
+            refCount--
+            if (refCount == 0) {
+                handler = null
+                thread.also { thread = null }
             } else {
-                val createdThread = threadFactory()
-                val createdHandler = try {
-                    handlerFactory(createdThread)
-                } catch (failure: Throwable) {
-                    createdThread.quitSafely()
-                    throw failure
-                }
-                sharedThread = createdThread
-                sharedHandler = createdHandler
-                createdHandler
-            }
-            activeCount += 1
-            resolvedHandler
-        }
-
-        return object : Lease {
-            private val released = AtomicBoolean(false)
-
-            override val handler: Handler = handler
-
-            override fun release() {
-                if (!released.compareAndSet(false, true)) {
-                    return
-                }
-                val threadToQuit = synchronized(lock) {
-                    activeCount -= 1
-                    if (activeCount == 0) {
-                        val currentThread = sharedThread
-                        sharedThread = null
-                        sharedHandler = null
-                        currentThread
-                    } else {
-                        null
-                    }
-                }
-                threadToQuit?.quitSafely()
+                null
             }
         }
+        threadToQuit?.quitSafely()
     }
 }
 
-/** Android [ImageReader] backed implementation used by the public hardware buffer constructor. */
+/** Android [ImageReader]-backed implementation used by the public hardware buffer constructor. */
 @RequiresApi(Build.VERSION_CODES.Q)
 internal class AndroidHardwareFrameSource internal constructor(
-    private val threadLease: SharedImageReaderThread.Lease,
+    private val imageReaderHandler: Handler,
     private val imageReader: ImageReader,
     override val surface: RiveSurface,
+    private val releaseThread: () -> Unit = sharedThread::release,
 ) : HardwareFrameSource {
     companion object : HardwareFrameSourceFactory {
         private val sharedThread = SharedImageReaderThread()
@@ -166,27 +133,8 @@ internal class AndroidHardwareFrameSource internal constructor(
          * @throws RiveRenderException If the reader or render surface cannot be created.
          * @throws RiveResourceClosedException If [riveWorker] has been disposed.
          */
-        override fun create(width: Int, height: Int, riveWorker: RiveWorker): HardwareFrameSource =
-            create(width, height, riveWorker, sharedThread)
-
-        /**
-         * Creates an Android frame source using [threadPool] for callback scheduling.
-         *
-         * @param width Frame width in pixels.
-         * @param height Frame height in pixels.
-         * @param riveWorker Worker that owns the returned Rive surface.
-         * @param threadPool Shared thread pool supplying the callback handler lease.
-         * @return The created frame source.
-         * @throws RiveRenderException If the reader or render surface cannot be created.
-         * @throws RiveResourceClosedException If [riveWorker] has been disposed.
-         */
-        internal fun create(
-            width: Int,
-            height: Int,
-            riveWorker: RiveWorker,
-            threadPool: SharedImageReaderThread,
-        ): HardwareFrameSource {
-            val lease = threadPool.acquire()
+        override fun create(width: Int, height: Int, riveWorker: RiveWorker): HardwareFrameSource {
+            val handler = sharedThread.acquire()
             var reader: ImageReader? = null
             var readerSurface: ImageReaderSurface? = null
             var createdSurface: RiveSurface? = null
@@ -204,11 +152,11 @@ internal class AndroidHardwareFrameSource internal constructor(
                 readerSurface = closeableSurface
                 val surface = riveWorker.createRiveSurface(closeableSurface)
                 createdSurface = surface
-                AndroidHardwareFrameSource(lease, createdReader, surface)
+                AndroidHardwareFrameSource(handler, createdReader, surface)
             } catch (failure: Throwable) {
                 try {
                     // A created RiveSurface owns the ImageReaderSurface; before that point, the
-                    // frame source factory retains responsibility for the reader backed surface.
+                    // frame-source factory retains responsibility for the reader-backed surface.
                     when {
                         createdSurface != null -> createdSurface.close()
                         readerSurface != null -> readerSurface.close()
@@ -218,7 +166,7 @@ internal class AndroidHardwareFrameSource internal constructor(
                     failure.addSuppressed(cleanupFailure)
                 }
                 try {
-                    lease.release()
+                    sharedThread.release()
                 } catch (releaseFailure: Throwable) {
                     failure.addSuppressed(releaseFailure)
                 }
@@ -232,6 +180,7 @@ internal class AndroidHardwareFrameSource internal constructor(
 
     @Volatile
     private var stopped = false
+    private val threadReleased = AtomicBoolean(false)
 
     @Volatile
     private var listener: HardwareFrameSource.Listener? = null
@@ -246,7 +195,7 @@ internal class AndroidHardwareFrameSource internal constructor(
             } else {
                 ImageReader.OnImageAvailableListener(::onImageAvailable)
             },
-            if (listener == null) null else threadLease.handler,
+            if (listener == null) null else imageReaderHandler,
         )
     }
 
@@ -257,46 +206,43 @@ internal class AndroidHardwareFrameSource internal constructor(
                 setListener(null)
             }
         } finally {
-            // Listener removal can fail after the reader changes state; the lease is still ours.
-            threadLease.release()
+            if (threadReleased.compareAndSet(false, true)) {
+                releaseThread()
+            }
         }
     }
 
     /** Acquires, wraps, and publishes the latest image available from [reader]. */
-    private fun onImageAvailable(reader: ImageReader) {
-        synchronized(callbackLock) {
-            if (stopped) {
-                return
-            }
-            val activeListener = listener ?: return
-            try {
-                val image = traceSection(
-                    "Rive/RenderBuffer/Hardware/Callback/AcquireLatestImage"
-                ) {
-                    reader.acquireLatestImage()
-                } ?: return
+    private fun onImageAvailable(reader: ImageReader) = synchronized(callbackLock) {
+        if (stopped) return@synchronized
+        val activeListener = listener ?: return@synchronized
+        try {
+            val image = traceSection(
+                "Rive/RenderBuffer/Hardware/Callback/AcquireLatestImage"
+            ) {
+                reader.acquireLatestImage()
+            } ?: return@synchronized
 
-                var hardwareBuffer: HardwareBuffer? = null
-                val wrappedBitmap = try {
-                    traceSection("Rive/RenderBuffer/Hardware/Callback/WrapHardwareBuffer") {
-                        val buffer = image.hardwareBuffer
-                            ?: throw RiveRenderException("Image did not provide a HardwareBuffer")
-                        hardwareBuffer = buffer
-                        Bitmap.wrapHardwareBuffer(buffer, srgbColorSpace)
-                            ?: throw RiveRenderException("Failed to wrap HardwareBuffer as Bitmap")
-                    }
-                } finally {
-                    hardwareBuffer?.close()
-                    image.close()
+            var hardwareBuffer: HardwareBuffer? = null
+            val wrappedBitmap = try {
+                traceSection("Rive/RenderBuffer/Hardware/Callback/WrapHardwareBuffer") {
+                    val buffer = image.hardwareBuffer
+                        ?: throw RiveRenderException("Image did not provide a HardwareBuffer")
+                    hardwareBuffer = buffer
+                    Bitmap.wrapHardwareBuffer(buffer, srgbColorSpace)
+                        ?: throw RiveRenderException("Failed to wrap HardwareBuffer as Bitmap")
                 }
-
-                activeListener.onFrame(wrappedBitmap)
-            } catch (failure: Exception) {
-                listener?.onFailure(failure)
-            } catch (failure: Error) {
-                listener?.onFailure(failure)
-                throw failure
+            } finally {
+                hardwareBuffer?.close()
+                image.close()
             }
+
+            activeListener.onFrame(wrappedBitmap)
+        } catch (failure: Exception) {
+            listener?.onFailure(failure)
+        } catch (failure: Error) {
+            listener?.onFailure(failure)
+            throw failure
         }
     }
 }
