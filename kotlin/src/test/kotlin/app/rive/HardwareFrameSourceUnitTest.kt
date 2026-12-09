@@ -45,38 +45,54 @@ class HardwareFrameSourceUnitTest : FunSpec({
 
     test("SharedImageReaderThread reuses one thread across active acquires until final release") {
         val threads = mutableListOf<HandlerThread>()
-        val pool = createTestThreadPool(threads)
+        val quitCounts = mutableListOf<AtomicInteger>()
+        val pool = createTestThreadPool(threads, quitCounts)
         val first = pool.acquire()
         val second = pool.acquire()
 
         pool.release()
-        verify(exactly = 0) { threads.single().quitSafely() }
+        val quitsAfterFirstRelease = quitCounts.single().get()
         pool.release()
 
         threads.shouldHaveSize(1)
         first shouldBeSameInstanceAs second
+        quitsAfterFirstRelease shouldBe 0
         verify(exactly = 1) { threads.single().quitSafely() }
     }
 
-    test("SharedImageReaderThread starts a fresh thread after full release or dead thread") {
+    test("SharedImageReaderThread starts a fresh thread after full release") {
         val threads = mutableListOf<HandlerThread>()
         val pool = createTestThreadPool(threads)
-        pool.acquire()
-        pool.release()
-        val liveHandler = pool.acquire()
-        every { threads[1].isAlive } returns false
-
-        val replacementHandler = pool.acquire()
-        pool.release()
-        verify(exactly = 0) { threads[2].quitSafely() }
+        val firstHandler = pool.acquire()
         pool.release()
 
-        threads.shouldHaveSize(3)
+        val secondHandler = pool.acquire()
+        pool.release()
+
+        threads.shouldHaveSize(2)
         threads[0] shouldNotBeSameInstanceAs threads[1]
-        threads[1] shouldNotBeSameInstanceAs threads[2]
-        replacementHandler shouldNotBeSameInstanceAs liveHandler
+        secondHandler shouldNotBeSameInstanceAs firstHandler
         verify(exactly = 1) { threads[0].quitSafely() }
-        verify(exactly = 1) { threads[2].quitSafely() }
+        verify(exactly = 1) { threads[1].quitSafely() }
+    }
+
+    test("SharedImageReaderThread starts a fresh thread when the existing thread is no longer alive") {
+        val threads = mutableListOf<HandlerThread>()
+        val quitCounts = mutableListOf<AtomicInteger>()
+        val pool = createTestThreadPool(threads, quitCounts)
+        val firstHandler = pool.acquire()
+        every { threads[0].isAlive } returns false
+
+        val secondHandler = pool.acquire()
+        pool.release()
+        val quitsAfterFirstRelease = quitCounts[1].get()
+        pool.release()
+
+        threads.shouldHaveSize(2)
+        threads[0] shouldNotBeSameInstanceAs threads[1]
+        secondHandler shouldNotBeSameInstanceAs firstHandler
+        quitsAfterFirstRelease shouldBe 0
+        verify(exactly = 1) { threads[1].quitSafely() }
     }
 
     test("SharedImageReaderThread quits created thread and preserves refCount on handler error") {
@@ -95,6 +111,12 @@ class HardwareFrameSourceUnitTest : FunSpec({
         threads.shouldHaveSize(2)
         verify(exactly = 1) { threads[0].quitSafely() }
         verify(exactly = 1) { threads[1].quitSafely() }
+    }
+
+    test("SharedImageReaderThread release without matching acquire throws") {
+        val pool = SharedImageReaderThread()
+
+        shouldThrow<IllegalStateException> { pool.release() }
     }
 
     test("stop suppresses late callbacks, waits for in-flight callback, and releases thread once") {
@@ -119,7 +141,7 @@ class HardwareFrameSourceUnitTest : FunSpec({
         source.setListener(mockk(relaxed = true))
         val callback = listenerSlot.captured
         val callbackThread = Thread { callback.onImageAvailable(imageReader) }.apply { start() }
-        inFlightStarted.await(2, TimeUnit.SECONDS).shouldBeTrue()
+        check(inFlightStarted.await(2, TimeUnit.SECONDS))
 
         val stopThread = Thread {
             source.stop()
@@ -128,12 +150,13 @@ class HardwareFrameSourceUnitTest : FunSpec({
         }.apply { start() }
         val returnedWhileInFlight = stopReturned.await(50, TimeUnit.MILLISECONDS)
         allowFinish.countDown()
-        stopReturned.await(2, TimeUnit.SECONDS).shouldBeTrue()
+        val returnedAfterFinish = stopReturned.await(2, TimeUnit.SECONDS)
         callback.onImageAvailable(imageReader)
         callbackThread.join(2_000L)
         stopThread.join(2_000L)
 
         returnedWhileInFlight.shouldBeFalse()
+        returnedAfterFinish.shouldBeTrue()
         verify(exactly = 1) { imageReader.acquireLatestImage() }
         releases.get() shouldBe 1
     }
@@ -172,14 +195,20 @@ class HardwareFrameSourceUnitTest : FunSpec({
 
 private fun createTestThreadPool(
     threads: MutableList<HandlerThread>,
+    quitCounts: MutableList<AtomicInteger>? = null,
     handlerFactory: (HandlerThread) -> Handler = { mockk(relaxed = true) },
 ): SharedImageReaderThread = SharedImageReaderThread(
     threadFactory = {
-        mockk<HandlerThread>(relaxed = true).apply {
-            every { isAlive } returns true
-            every { quitSafely() } returns true
-            threads.add(this)
+        val thread = mockk<HandlerThread>(relaxed = true)
+        val quits = AtomicInteger(0)
+        every { thread.isAlive } returns true
+        every { thread.quitSafely() } answers {
+            quits.incrementAndGet()
+            true
         }
+        threads.add(thread)
+        quitCounts?.add(quits)
+        thread
     },
     handlerFactory = handlerFactory,
 )

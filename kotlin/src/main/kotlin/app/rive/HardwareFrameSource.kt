@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import app.rive.core.ImageReaderSurface
 import app.rive.core.RiveSurface
 import app.rive.core.RiveWorker
@@ -67,7 +68,10 @@ internal fun interface HardwareFrameSourceFactory {
     fun create(width: Int, height: Int, riveWorker: RiveWorker): HardwareFrameSource
 }
 
-/** Reference counted shared [HandlerThread] for [AndroidHardwareFrameSource] callbacks. */
+/**
+ * Thread safe reference counted shared [HandlerThread] for [AndroidHardwareFrameSource]
+ * callbacks.
+ */
 internal class SharedImageReaderThread(
     private val threadFactory: () -> HandlerThread = {
         HandlerThread("Rive/ImageReader").apply { start() }
@@ -77,14 +81,27 @@ internal class SharedImageReaderThread(
     private class ActiveThread(val thread: HandlerThread, val handler: Handler)
 
     private val lock = Any()
+
+    // Guarded by lock.
     private var active: ActiveThread? = null
+
+    // Guarded by lock.
     private var refCount = 0
 
     /** Acquires a shared callback [Handler], starting a new [HandlerThread] when needed. */
-    fun acquire(): Handler = synchronized(lock) {
-        val current = active?.takeIf { it.thread.isAlive } ?: startThread().also { active = it }
-        refCount++
-        current.handler
+    fun acquire(): Handler {
+        synchronized(lock) {
+            val existing = active
+            val current = if (existing != null && existing.thread.isAlive) {
+                existing
+            } else {
+                val created = startThread()
+                active = created
+                created
+            }
+            refCount++
+            return current.handler
+        }
     }
 
     /** Releases a shared callback reference and quits the thread when the last reference drops. */
@@ -93,7 +110,9 @@ internal class SharedImageReaderThread(
             check(refCount > 0) { "SharedImageReaderThread released without a matching acquire" }
             refCount--
             if (refCount == 0) {
-                active?.thread.also { active = null }
+                val releasedThread = active?.thread
+                active = null
+                releasedThread
             } else {
                 null
             }
@@ -115,7 +134,7 @@ internal class SharedImageReaderThread(
 
 /** Android [ImageReader]-backed implementation used by the public hardware buffer constructor. */
 @RequiresApi(Build.VERSION_CODES.Q)
-internal class AndroidHardwareFrameSource internal constructor(
+internal class AndroidHardwareFrameSource @VisibleForTesting internal constructor(
     private val imageReaderHandler: Handler,
     private val imageReader: ImageReader,
     override val surface: RiveSurface,
@@ -178,6 +197,8 @@ internal class AndroidHardwareFrameSource internal constructor(
 
     private val srgbColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
     private val callbackLock = Any()
+
+    // Guarded by callbackLock.
     private var stopped = false
 
     @Volatile
@@ -213,15 +234,23 @@ internal class AndroidHardwareFrameSource internal constructor(
     }
 
     /** Acquires, wraps, and publishes the latest image available from [reader]. */
-    private fun onImageAvailable(reader: ImageReader) = synchronized(callbackLock) {
-        if (stopped) return@synchronized
-        val activeListener = listener ?: return@synchronized
+    private fun onImageAvailable(reader: ImageReader) {
+        synchronized(callbackLock) {
+            if (stopped) {
+                return
+            }
+            acquireAndPublishFrame(reader)
+        }
+    }
+
+    private fun acquireAndPublishFrame(reader: ImageReader) {
+        val activeListener = listener ?: return
         try {
             val image = traceSection(
                 "Rive/RenderBuffer/Hardware/Callback/AcquireLatestImage"
             ) {
                 reader.acquireLatestImage()
-            } ?: return@synchronized
+            } ?: return
 
             var hardwareBuffer: HardwareBuffer? = null
             val wrappedBitmap = try {
