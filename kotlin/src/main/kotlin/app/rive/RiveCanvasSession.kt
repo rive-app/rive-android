@@ -23,9 +23,11 @@ import app.rive.core.FrameTicker
 import app.rive.core.RenderingDefaults
 import app.rive.core.RiveWorker
 import app.rive.core.StateMachineHandle
+import app.rive.core.traceAsyncSection
 import app.rive.core.traceSection
 import app.rive.semantics.AndroidAccessibilityStateProvider
 import app.rive.semantics.RiveSemanticsModeController
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlinx.coroutines.CompletableDeferred
@@ -305,6 +307,7 @@ class RiveCanvasSession private constructor(
 
     companion object {
         private const val TAG = "Rive/CanvasSession"
+        private val nextTraceKey = AtomicInteger()
 
         /**
          * @return true if the current device supports hardware bitmaps, which are required for
@@ -352,6 +355,12 @@ class RiveCanvasSession private constructor(
     private val pointerMoveFn: PointerFn = riveWorker::pointerMove
     private val pointerUpFn: PointerFn = riveWorker::pointerUp
     private val pointerExitFn: PointerFn = riveWorker::pointerExit
+
+    /**
+     * Pairs the start and end of this session's settled wait in the trace, even when another
+     * session is waiting under the same trace name. Successive waits reuse the key.
+     */
+    private val traceKey = nextTraceKey.getAndIncrement()
 
     /** Completed when [close] is called, used to stop [beginPlaying]. */
     private val closeSignal = CompletableDeferred<Unit>()
@@ -734,6 +743,17 @@ class RiveCanvasSession private constructor(
                                     riveWorker.renderContextStatus.first { status ->
                                         status == RenderContextStatus.Ready
                                     }
+                                }
+                                lastFrameTimeNs = 0L
+                                continue
+                            }
+                            val awaitingFirstFrame = renderBuffer?.isAwaitingFirstFrame == true
+                            // Keep frame ticking while awaiting the first frame so
+                            // checkFrameProduction() still catches timeouts.
+                            if (stateMachine.settled.value && !awaitingFirstFrame) {
+                                traceAsyncSection("Rive/Frame/SettledSuspend", traceKey) {
+                                    // Wake during input dispatch so this frame can still be requested.
+                                    stateMachine.settled.first { !it }
                                 }
                                 lastFrameTimeNs = 0L
                                 continue

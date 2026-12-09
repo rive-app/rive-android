@@ -14,6 +14,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import app.rive.GlobalViewModelTestFixture.DEFAULT_INSTANCE
 import app.rive.GlobalViewModelTestFixture.GLOBALS_ARTBOARD
 import app.rive.GlobalViewModelTestFixture.GLOBAL_STRING_2
@@ -370,6 +371,52 @@ class RiveCanvasSessionTest : RiveAndroidTest() {
                 currentFrameCount(),
                 "Frame count should stop growing once the session settles"
             )
+        }
+    }
+
+    /** Settled playback stops requesting VSync and requests its next frame during MOVE dispatch. */
+    @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    fun beginPlaying_whenSettled_stopsRequestingFramesUntilTouch() = runBlocking {
+        val tickerRequests = AtomicInteger()
+        val ticker = FrameTicker { onFrame ->
+            tickerRequests.incrementAndGet()
+            ChoreographerFrameTicker.withFrame(onFrame)
+        }
+        withPlayingSession(ticker = ticker) {
+            resume()
+            awaitFrameCountGreaterThan(0)
+            awaitStateMachineSettled()
+
+            withContext(Dispatchers.Main) {
+                // Let any request made before settlement finish before sampling the counter.
+                withFrameNanosChoreographer { }
+                val requests = tickerRequests.get()
+                repeat(3) { withFrameNanosChoreographer { } }
+                assertEquals(
+                    requests,
+                    tickerRequests.get(),
+                    "Settled playback requested another frame"
+                )
+            }
+
+            var handled = false
+            var requestsDuringMove = 0
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val now = SystemClock.uptimeMillis()
+                val move = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 24f, 24f, 0)
+                try {
+                    // Sample in the input dispatch turn, before the looper can run posted work.
+                    val before = tickerRequests.get()
+                    handled = session.onTouchEvent(move)
+                    requestsDuringMove = tickerRequests.get() - before
+                } finally {
+                    move.recycle()
+                }
+            }
+            assertTrue(handled, "The session should handle the MOVE")
+            assertEquals(1, requestsDuringMove, "MOVE should request a frame during input dispatch")
+            awaitStateMachineSettled()
         }
     }
 
