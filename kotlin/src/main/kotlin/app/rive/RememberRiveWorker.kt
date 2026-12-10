@@ -100,7 +100,7 @@ fun rememberRiveWorker(
  * be desirable in production.
  *
  * @param errorState A mutable state that holds the error if the Rive worker creation fails. Useful
- *    if you want to display or pass the error.
+ *    if you want to display or pass the error. It keeps the first error until you set it to null.
  * @param tracingEnabled Whether native draw/advance tracing is enabled for the worker.
  * @param renderBackend Preferred render backend. OpenGL is used by default to preserve backward
  *    compatibility. Vulkan is available for higher performance and may become the default in a
@@ -162,6 +162,9 @@ fun rememberRiveWorkerOrNull(
  * performance yet. This function will be removed once every Rive worker can render GPU Canvas
  * content.
  *
+ * This function throws a [RiveInitializationException] if the Rive worker cannot be created. If
+ * you want to handle failure gracefully, use [rememberDeferredRiveWorkerOrNull] instead.
+ *
  * @param tracingEnabled Whether native draw/advance tracing is enabled for the worker.
  * @param renderBackend Preferred render backend, with the same fallback as [rememberRiveWorker].
  * @param precompileShaders Whether to start background warmup of common Rive draw shaders.
@@ -170,6 +173,7 @@ fun rememberRiveWorkerOrNull(
  *    temporarily skips warmup on PowerVR GPUs. Changing this option recreates the worker.
  * @return The created [RiveWorker].
  * @throws RiveInitializationException If the Rive worker cannot be created for any reason.
+ * @see rememberDeferredRiveWorkerOrNull
  */
 @ExperimentalDeferredRendering
 @Composable
@@ -180,12 +184,11 @@ fun rememberDeferredRiveWorker(
     precompileShaders: Boolean = false,
 ): RiveWorker {
     val errorState = remember { mutableStateOf<Throwable?>(null) }
-    val riveWorker = rememberRiveWorkerImpl(
+    val riveWorker = rememberDeferredRiveWorkerOrNull(
         errorState,
-        tracingEnabled,
-        deferred = true,
-        renderBackend,
-        precompileShaders,
+        tracingEnabled = tracingEnabled,
+        renderBackend = renderBackend,
+        precompileShaders = precompileShaders,
     )
     return riveWorker ?: throw RiveInitializationException(
         "Failed to create Rive worker",
@@ -219,6 +222,39 @@ fun rememberDeferredRiveWorker(
     renderBackend = renderBackend,
     tracingEnabled = tracingEnabled,
     precompileShaders = precompileShaders,
+)
+
+/**
+ * A nullable variant of [rememberDeferredRiveWorker] that returns null if the Rive worker cannot be
+ * created.
+ *
+ * Use this variant if you want to handle the failure of Rive worker creation gracefully, which may
+ * be desirable in production.
+ *
+ * This function will be removed once every Rive worker can render GPU Canvas content.
+ *
+ * @param errorState A mutable state that holds the error if the Rive worker creation fails. Useful
+ *    if you want to display or pass the error. It keeps the first error until you set it to null.
+ * @param renderBackend Preferred render backend, with the same fallback as [rememberRiveWorker].
+ * @param tracingEnabled Whether native draw/advance tracing is enabled for the worker.
+ * @param precompileShaders Whether to start shader warmup, as in [rememberDeferredRiveWorker].
+ *    Changing this option recreates the worker.
+ * @return The created [RiveWorker], or null if creation failed.
+ * @see rememberDeferredRiveWorker
+ */
+@ExperimentalDeferredRendering
+@Composable
+fun rememberDeferredRiveWorkerOrNull(
+    errorState: MutableState<Throwable?> = mutableStateOf(null),
+    renderBackend: RenderBackend = RenderBackend.OpenGL,
+    tracingEnabled: Boolean = false,
+    precompileShaders: Boolean = false,
+): RiveWorker? = rememberRiveWorkerImpl(
+    errorState,
+    tracingEnabled,
+    deferred = true,
+    renderBackend,
+    precompileShaders,
 )
 
 /** Owns worker references and audio lifecycle integration for all public worker composables. */

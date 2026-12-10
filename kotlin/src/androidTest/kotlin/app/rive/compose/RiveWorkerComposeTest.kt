@@ -14,8 +14,10 @@ import app.rive.RiveAndroidTest
 import app.rive.RiveFileSource
 import app.rive.RiveResourceClosedException
 import app.rive.ViewModelInstance
+import app.rive.assertOreRendersGpuCanvasContent
 import app.rive.core.RiveWorker
 import app.rive.rememberDeferredRiveWorker
+import app.rive.rememberDeferredRiveWorkerOrNull
 import app.rive.rememberRiveWorker
 import app.rive.rememberViewModelInstanceResult
 import app.rive.runtime.kotlin.test.R
@@ -25,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 import org.junit.Rule
@@ -178,6 +181,37 @@ class RiveWorkerComposeTest : RiveAndroidTest() {
             replacementOpenGlWorker.isDisposed
         }
         assertResourcesClosed(generations[2])
+    }
+
+    /** Verifies the nullable GPU Canvas worker renders GPU Canvas content. */
+    @Test
+    @OptIn(ExperimentalDeferredRendering::class)
+    fun deferredWorkerOrNull_rendersGpuCanvasContent() {
+        val source = RiveFileSource.RawRes(R.raw.ore, context.resources)
+        val loaded = AtomicReference<Pair<RiveWorker, TestRiveResources>?>()
+        val latestError = AtomicReference<Throwable?>()
+
+        composeRule.setContent {
+            val errorState = remember { mutableStateOf<Throwable?>(null) }
+            val worker = rememberDeferredRiveWorkerOrNull(errorState)
+            if (worker == null) {
+                SideEffect { latestError.set(errorState.value) }
+            } else {
+                when (val resources = rememberTestRiveResources(source, worker)) {
+                    is Result.Error -> SideEffect { latestError.set(resources.throwable) }
+                    Result.Loading -> Unit
+                    is Result.Success -> SideEffect { loaded.set(worker to resources.value) }
+                }
+            }
+        }
+        composeRule.awaitWithWallClock(timeoutMessage = {
+            "The GPU Canvas worker did not load ore.riv. Latest error: ${latestError.get()}"
+        }) {
+            loaded.get() != null
+        }
+
+        val (worker, resources) = assertNotNull(loaded.get())
+        assertOreRendersGpuCanvasContent(worker, resources.artboard, resources.stateMachine)
     }
 
     /**
