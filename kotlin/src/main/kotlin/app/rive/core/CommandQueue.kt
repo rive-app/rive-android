@@ -435,15 +435,15 @@ class CommandQueue internal constructor(
         /**
          * Creates the native command queue and transfers [renderContext] ownership on success.
          *
-         * If native startup fails, the Kotlin [CommandQueue] instance is never fully constructed,
-         * so normal [release] cleanup cannot run. In that case this method closes [renderContext]
-         * before rethrowing the startup failure.
+         * If native startup throws any [Throwable], the Kotlin [CommandQueue] instance is never
+         * fully constructed, so normal [release] cleanup cannot run. In that case this method
+         * closes [renderContext] before rethrowing the startup failure.
          *
          * @param renderContext Render context passed to the native command server.
          * @param bridge Native bridge used to create the command queue.
          * @return The native command queue pointer.
-         * @throws RiveInitializationException The original startup failure. If render context
-         *    cleanup also fails, the cleanup failure is added as a suppressed exception.
+         * @throws Throwable The original startup failure. If render context cleanup also fails, the
+         *    cleanup failure is added as a suppressed exception.
          */
         private fun createNativeCommandQueue(
             renderContext: RenderContext,
@@ -451,10 +451,10 @@ class CommandQueue internal constructor(
         ): Long {
             try {
                 return bridge.cppConstructor(renderContext.nativeObjectPointer)
-            } catch (startupFailure: RiveInitializationException) {
+            } catch (startupFailure: Throwable) {
                 try {
                     renderContext.close()
-                } catch (closeFailure: RiveShutdownException) {
+                } catch (closeFailure: Throwable) {
                     startupFailure.addSuppressed(closeFailure)
                 }
                 throw startupFailure

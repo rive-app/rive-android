@@ -7,6 +7,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.os.Build
 import android.view.Surface
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import app.rive.RiveInitializationException
 import app.rive.RiveLog
@@ -91,9 +92,10 @@ internal abstract class RenderContext : CheckableAutoCloseable {
 }
 
 /**
- * An OpenGL ES rendering context implementation of [RenderContext].
+ * OpenGL ES rendering context implementation of [RenderContext].
  *
- * It creates and manages an EGL display, config, and context for rendering with OpenGL ES 2.0.
+ * It wraps an initialized EGL display, config, and context for rendering with OpenGL ES 2.0. Invoke
+ * [RenderContextGL] via its companion object to allocate EGL resources safely.
  *
  * ⚠️ As it contains native resources, it implements [CheckableAutoCloseable] and should be
  * [closed][CheckableAutoCloseable.close] when no longer needed, unless it is passed to a
@@ -103,12 +105,12 @@ internal abstract class RenderContext : CheckableAutoCloseable {
  * @param display The EGL display.
  * @param config The EGL config.
  * @param context The EGL context.
- * @throws RiveInitializationException If unable to create or initialize any EGL resources.
+ * @throws RiveInitializationException If unable to initialize native OpenGL resources.
  */
-internal data class RenderContextGL(
-    val display: EGLDisplay = createDisplay(),
-    val config: EGLConfig = createConfig(display),
-    val context: EGLContext = createContext(display, config),
+internal data class RenderContextGL internal constructor(
+    val display: EGLDisplay,
+    val config: EGLConfig,
+    val context: EGLContext,
 ) : RenderContext(),
     CheckableAutoCloseable {
     private external fun cppConstructor(display: Long, context: Long): Long
@@ -143,6 +145,88 @@ internal data class RenderContextGL(
 
     companion object {
         const val TAG = "Rive/RenderContextGL"
+
+        /**
+         * Creates an initialized [RenderContextGL], cleaning up any partially allocated EGL
+         * resources if initialization fails.
+         *
+         * @return The initialized [RenderContextGL].
+         * @throws RiveInitializationException If creating EGL or native context resources fails.
+         */
+        operator fun invoke(): RenderContextGL = create()
+
+        /**
+         * Creates an initialized [RenderContextGL] using injectable EGL and context factories.
+         *
+         * Allocates the display first, then creates the config, context, and [RenderContextGL]
+         * instance inside a failure boundary that destroys any created context and terminates the
+         * display if any step throws.
+         *
+         * @param displayFactory Allocates and initializes the EGL display.
+         * @param configFactory Chooses an EGL config for the display.
+         * @param contextFactory Creates an EGL context for the display and config.
+         * @param destroyContext Destroys a created EGL context during failure cleanup.
+         * @param terminateDisplay Terminates an initialized EGL display during failure cleanup.
+         * @param renderContextFactory Constructs [RenderContextGL] and initializes native state.
+         * @return The initialized [RenderContextGL].
+         * @throws Throwable Rethrows any initialization failure after cleanup completes.
+         */
+        @VisibleForTesting
+        internal fun create(
+            displayFactory: () -> EGLDisplay = ::createDisplay,
+            configFactory: (EGLDisplay) -> EGLConfig = ::createConfig,
+            contextFactory: (EGLDisplay, EGLConfig) -> EGLContext = ::createContext,
+            destroyContext: (EGLDisplay, EGLContext) -> Boolean = EGL14::eglDestroyContext,
+            terminateDisplay: (EGLDisplay) -> Boolean = EGL14::eglTerminate,
+            renderContextFactory: (EGLDisplay, EGLConfig, EGLContext) -> RenderContextGL =
+                ::RenderContextGL,
+        ): RenderContextGL {
+            val display = displayFactory()
+            var context: EGLContext? = null
+            try {
+                val config = configFactory(display)
+                context = contextFactory(display, config)
+                return renderContextFactory(display, config, context)
+            } catch (failure: Throwable) {
+                cleanupPartiallyInitializedEGL(
+                    display = display,
+                    context = context,
+                    destroyContext = destroyContext,
+                    terminateDisplay = terminateDisplay,
+                    failure = failure,
+                )
+            }
+        }
+
+        /**
+         * Destroys any partially initialized EGL context and terminates [display] before
+         * rethrowing [failure].
+         */
+        private fun cleanupPartiallyInitializedEGL(
+            display: EGLDisplay,
+            context: EGLContext?,
+            destroyContext: (EGLDisplay, EGLContext) -> Boolean,
+            terminateDisplay: (EGLDisplay) -> Boolean,
+            failure: Throwable,
+        ): Nothing {
+            if (context != null) {
+                try {
+                    if (!destroyContext(display, context)) {
+                        RiveLog.e(TAG) { "eglDestroyContext failed during RenderContextGL cleanup" }
+                    }
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+            }
+            try {
+                if (!terminateDisplay(display)) {
+                    RiveLog.e(TAG) { "eglTerminate failed during RenderContextGL cleanup" }
+                }
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
+            throw failure
+        }
 
         /**
          * Gets and initializes the EGL display.
