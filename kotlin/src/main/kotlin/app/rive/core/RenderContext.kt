@@ -102,17 +102,15 @@ internal abstract class RenderContext : CheckableAutoCloseable {
  * [CommandQueue], in which case it assumes ownership of this object and will close it when it is
  * disposed.
  *
- * @param display The EGL display.
- * @param config The EGL config.
- * @param context The EGL context.
+ * @property display The EGL display.
+ * @property context The EGL context.
  * @throws RiveInitializationException If unable to initialize native OpenGL resources.
  */
 internal class RenderContextGL private constructor(
     val display: EGLDisplay,
-    val config: EGLConfig,
+    private val config: EGLConfig,
     val context: EGLContext,
-) : RenderContext(),
-    CheckableAutoCloseable {
+) : RenderContext() {
     private external fun cppConstructor(display: Long, context: Long): Long
     private external fun cppDelete(pointer: Long)
 
@@ -192,23 +190,24 @@ internal class RenderContextGL private constructor(
             failure: Throwable,
         ) {
             if (context != null) {
-                try {
-                    if (!EGL14.eglDestroyContext(display, context)) {
-                        val error = EGLError.errorString(EGL14.eglGetError())
-                        RiveLog.e(TAG) {
-                            "eglDestroyContext failed during cleanup with error: $error"
-                        }
-                    }
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
+                cleanupEGLStep("eglDestroyContext", failure) {
+                    EGL14.eglDestroyContext(display, context)
                 }
             }
+            cleanupEGLStep("eglTerminate", failure) {
+                EGL14.eglTerminate(display)
+            }
+        }
+
+        /**
+         * Runs an EGL cleanup [step] for [operation], logging failures and attaching any thrown
+         * exception to [failure] as a suppressed exception.
+         */
+        private fun cleanupEGLStep(operation: String, failure: Throwable, step: () -> Boolean) {
             try {
-                if (!EGL14.eglTerminate(display)) {
+                if (!step()) {
                     val error = EGLError.errorString(EGL14.eglGetError())
-                    RiveLog.e(TAG) {
-                        "eglTerminate failed during cleanup with error: $error"
-                    }
+                    RiveLog.e(TAG) { "$operation failed during cleanup with error: $error" }
                 }
             } catch (cleanupFailure: Throwable) {
                 failure.addSuppressed(cleanupFailure)
