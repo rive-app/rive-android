@@ -307,7 +307,7 @@ class CommandQueueLifecycleTest : RiveAndroidTest() {
     @Test
     fun automaticDelivery_marksMessagesAsyncWhenSupported() = runBlocking {
         val observed = CompletableDeferred<Boolean>()
-        val worker = CommandQueue(RenderContextGL(), messageHandlerFactory = { callback ->
+        val worker = CommandQueue(RenderContextGL.create(), messageHandlerFactory = { callback ->
             Handler(Looper.getMainLooper()) { message ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                     observed.complete(message.isAsynchronous)
@@ -370,7 +370,7 @@ class CommandQueueLifecycleTest : RiveAndroidTest() {
     @Test
     fun release_withDeliveryPending_cancelsRequest() = runBlocking {
         val scheduled = CountDownLatch(1)
-        val worker = CommandQueue(RenderContextGL(), messageHandlerFactory = { callback ->
+        val worker = CommandQueue(RenderContextGL.create(), messageHandlerFactory = { callback ->
             object : Handler(Looper.getMainLooper(), callback) {
                 /** Signals only after a real message has been enqueued while Main is held. */
                 override fun sendMessageAtTime(message: Message, uptimeMillis: Long): Boolean =

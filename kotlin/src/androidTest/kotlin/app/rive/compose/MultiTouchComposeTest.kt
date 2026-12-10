@@ -69,7 +69,7 @@ class MultiTouchComposeTest : RiveAndroidTest() {
                 )
             }
         }
-        return RiveWorker(renderContext = RenderContextGL(), bridge = bridge)
+        return RiveWorker(renderContext = RenderContextGL.create(), bridge = bridge)
     }
 
     /**

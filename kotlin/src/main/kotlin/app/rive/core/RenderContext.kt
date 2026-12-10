@@ -94,8 +94,8 @@ internal abstract class RenderContext : CheckableAutoCloseable {
 /**
  * OpenGL ES rendering context implementation of [RenderContext].
  *
- * It wraps an initialized EGL display, config, and context for rendering with OpenGL ES 2.0. Invoke
- * [RenderContextGL] via its companion object to allocate EGL resources safely.
+ * It wraps an initialized EGL display, config, and context for rendering with OpenGL ES 2.0. Callers
+ * create instances via [RenderContextGL.create].
  *
  * ⚠️ As it contains native resources, it implements [CheckableAutoCloseable] and should be
  * [closed][CheckableAutoCloseable.close] when no longer needed, unless it is passed to a
@@ -107,7 +107,7 @@ internal abstract class RenderContext : CheckableAutoCloseable {
  * @param context The EGL context.
  * @throws RiveInitializationException If unable to initialize native OpenGL resources.
  */
-internal data class RenderContextGL internal constructor(
+internal class RenderContextGL private constructor(
     val display: EGLDisplay,
     val config: EGLConfig,
     val context: EGLContext,
@@ -153,79 +153,66 @@ internal data class RenderContextGL internal constructor(
          * @return The initialized [RenderContextGL].
          * @throws RiveInitializationException If creating EGL or native context resources fails.
          */
-        operator fun invoke(): RenderContextGL = create()
+        internal fun create(): RenderContextGL = create(::RenderContextGL)
 
         /**
-         * Creates an initialized [RenderContextGL] using injectable EGL and context factories.
+         * Creates an initialized [RenderContextGL] using an injectable context constructor seam.
          *
-         * Allocates the display first, then creates the config, context, and [RenderContextGL]
-         * instance inside a failure boundary that destroys any created context and terminates the
-         * display if any step throws.
+         * Allocates the display, config, and context, then delegates construction to
+         * [renderContextFactory] inside a failure boundary that cleans up any allocated EGL
+         * resources before rethrowing.
          *
-         * @param displayFactory Allocates and initializes the EGL display.
-         * @param configFactory Chooses an EGL config for the display.
-         * @param contextFactory Creates an EGL context for the display and config.
-         * @param destroyContext Destroys a created EGL context during failure cleanup.
-         * @param terminateDisplay Terminates an initialized EGL display during failure cleanup.
          * @param renderContextFactory Constructs [RenderContextGL] and initializes native state.
          * @return The initialized [RenderContextGL].
          * @throws Throwable Rethrows any initialization failure after cleanup completes.
          */
         @VisibleForTesting
         internal fun create(
-            displayFactory: () -> EGLDisplay = ::createDisplay,
-            configFactory: (EGLDisplay) -> EGLConfig = ::createConfig,
-            contextFactory: (EGLDisplay, EGLConfig) -> EGLContext = ::createContext,
-            destroyContext: (EGLDisplay, EGLContext) -> Boolean = EGL14::eglDestroyContext,
-            terminateDisplay: (EGLDisplay) -> Boolean = EGL14::eglTerminate,
-            renderContextFactory: (EGLDisplay, EGLConfig, EGLContext) -> RenderContextGL =
-                ::RenderContextGL,
+            renderContextFactory: (EGLDisplay, EGLConfig, EGLContext) -> RenderContextGL,
         ): RenderContextGL {
-            val display = displayFactory()
+            val display = createDisplay()
             var context: EGLContext? = null
             try {
-                val config = configFactory(display)
-                context = contextFactory(display, config)
+                val config = createConfig(display)
+                context = createContext(display, config)
                 return renderContextFactory(display, config, context)
             } catch (failure: Throwable) {
-                cleanupPartiallyInitializedEGL(
-                    display = display,
-                    context = context,
-                    destroyContext = destroyContext,
-                    terminateDisplay = terminateDisplay,
-                    failure = failure,
-                )
+                cleanupPartiallyInitializedEGL(display, context, failure)
+                throw failure
             }
         }
 
         /**
-         * Destroys any partially initialized EGL context and terminates [display] before
-         * rethrowing [failure].
+         * Destroys any partially initialized EGL context and terminates [display], attaching any
+         * cleanup exceptions to [failure] as suppressed exceptions.
          */
         private fun cleanupPartiallyInitializedEGL(
             display: EGLDisplay,
             context: EGLContext?,
-            destroyContext: (EGLDisplay, EGLContext) -> Boolean,
-            terminateDisplay: (EGLDisplay) -> Boolean,
             failure: Throwable,
-        ): Nothing {
+        ) {
             if (context != null) {
                 try {
-                    if (!destroyContext(display, context)) {
-                        RiveLog.e(TAG) { "eglDestroyContext failed during RenderContextGL cleanup" }
+                    if (!EGL14.eglDestroyContext(display, context)) {
+                        val error = EGLError.errorString(EGL14.eglGetError())
+                        RiveLog.e(TAG) {
+                            "eglDestroyContext failed during cleanup with error: $error"
+                        }
                     }
                 } catch (cleanupFailure: Throwable) {
                     failure.addSuppressed(cleanupFailure)
                 }
             }
             try {
-                if (!terminateDisplay(display)) {
-                    RiveLog.e(TAG) { "eglTerminate failed during RenderContextGL cleanup" }
+                if (!EGL14.eglTerminate(display)) {
+                    val error = EGLError.errorString(EGL14.eglGetError())
+                    RiveLog.e(TAG) {
+                        "eglTerminate failed during cleanup with error: $error"
+                    }
                 }
             } catch (cleanupFailure: Throwable) {
                 failure.addSuppressed(cleanupFailure)
             }
-            throw failure
         }
 
         /**

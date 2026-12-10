@@ -169,7 +169,7 @@ class SoftwareRenderBufferTest : RiveAndroidTest() {
         val worker = try {
             RiveWorker(
                 renderContext = when (backend) {
-                    RenderBackend.OpenGL -> RenderContextGL()
+                    RenderBackend.OpenGL -> RenderContextGL.create()
                     RenderBackend.Vulkan -> RenderContextVulkan()
                 },
                 precompileShaders = true,

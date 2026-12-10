@@ -429,7 +429,7 @@ class CommandQueue internal constructor(
         private fun createRenderContext(renderBackend: RenderBackend): RenderContext =
             when (renderBackend) {
                 RenderBackend.Vulkan -> RenderContextVulkan()
-                RenderBackend.OpenGL -> RenderContextGL()
+                RenderBackend.OpenGL -> RenderContextGL.create()
             }
 
         /**
