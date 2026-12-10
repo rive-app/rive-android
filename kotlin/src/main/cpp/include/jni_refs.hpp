@@ -122,6 +122,7 @@ extern jmethodID GetMatrixSetValuesMethodId();
 extern jmethodID GetAddPathMethodId();
 extern jmethodID GetMoveToMethodId();
 extern jmethodID GetLineToMethodId();
+extern jmethodID GetQuadToMethodId();
 extern jmethodID GetCubicToMethodId();
 extern jmethodID GetCloseMethodId();
 

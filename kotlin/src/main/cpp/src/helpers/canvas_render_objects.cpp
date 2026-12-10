@@ -40,6 +40,9 @@ static void addRawPathToCanvasPath(jobject ktPath, const rive::RawPath& path)
   // Let's cache these...
   auto moveToFn = GetMoveToMethodId();
   auto lineToFn = GetLineToMethodId();
+  auto quadToFn = path.verbCount(rive::PathVerb::quad) != 0
+                      ? GetQuadToMethodId()
+                      : nullptr;
   auto cubicToFn = GetCubicToMethodId();
   auto closeFn = GetCloseMethodId();
   for (auto verb : pathVerbs)
@@ -68,6 +71,21 @@ static void addRawPathToCanvasPath(jobject ktPath, const rive::RawPath& path)
             point.x,
             point.y);
         pointsData += 1;
+        break;
+      }
+      case rive::PathVerb::quad:
+      {
+        auto cp = pointsData[0];
+        auto to = pointsData[1];
+        JNIExceptionHandler::CallVoidMethod(
+            env,
+            ktPath,
+            quadToFn,
+            cp.x,
+            cp.y,
+            to.x,
+            to.y);
+        pointsData += 2;
         break;
       }
       case rive::PathVerb::cubic:

@@ -370,6 +370,10 @@ jmethodID GetLineToMethodId()
 {
   return GetMethodId(GetPathClass(), "lineTo", "(FF)V");
 }
+jmethodID GetQuadToMethodId()
+{
+  return GetMethodId(GetPathClass(), "quadTo", "(FFFF)V");
+}
 jmethodID GetCubicToMethodId()
 {
   return GetMethodId(GetPathClass(), "cubicTo", "(FFFFFF)V");
