@@ -16,7 +16,7 @@ class RenderContextGLTest : RiveAndroidTest() {
     @Test
     fun close_afterEglDestroyContextFails_stillDeletesNativeObject() {
         val renderContext = try {
-            RenderContextGL.create()
+            RenderContextGL()
         } catch (unsupported: RiveInitializationException) {
             assumeTrue("OpenGL unavailable: ${unsupported.message}", false)
             return

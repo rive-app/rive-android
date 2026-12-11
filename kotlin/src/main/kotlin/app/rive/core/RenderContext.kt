@@ -94,23 +94,53 @@ internal abstract class RenderContext : CheckableAutoCloseable {
 /**
  * OpenGL ES rendering context implementation of [RenderContext].
  *
- * It wraps an initialized EGL display, config, and context for rendering with OpenGL ES 2.0. Callers
- * create instances via [RenderContextGL.create].
+ * It creates and manages an EGL display, config, and context for rendering with OpenGL ES 2.0.
+ * Any partially initialized EGL resources are released if initialization fails.
  *
  * ⚠️ As it contains native resources, it implements [CheckableAutoCloseable] and should be
  * [closed][CheckableAutoCloseable.close] when no longer needed, unless it is passed to a
  * [CommandQueue], in which case it assumes ownership of this object and will close it when it is
  * disposed.
  *
- * @property display The EGL display.
- * @property context The EGL context.
- * @throws RiveInitializationException If unable to initialize native OpenGL resources.
+ * @throws RiveInitializationException If unable to create or initialize EGL or native OpenGL
+ *    resources.
  */
-internal class RenderContextGL private constructor(
-    val display: EGLDisplay,
-    private val config: EGLConfig,
-    val context: EGLContext,
+internal class RenderContextGL @VisibleForTesting internal constructor(
+    createNativeContext: ((Long, Long) -> Long)?,
 ) : RenderContext() {
+    /** The EGL display owned by this context. */
+    val display: EGLDisplay
+    private val config: EGLConfig
+
+    /** The EGL context owned by this render context. */
+    val context: EGLContext
+    private val cppPointer: UniquePointer
+
+    /** Creates an OpenGL ES [RenderContextGL] backed by the native runtime. */
+    internal constructor() : this(createNativeContext = null)
+
+    init {
+        val createdDisplay = createDisplay()
+        var createdContext: EGLContext? = null
+        try {
+            val createdConfig = createConfig(createdDisplay)
+            createdContext = createContext(createdDisplay, createdConfig)
+            val nativePointer = (createNativeContext ?: ::cppConstructor)(
+                createdDisplay.nativeHandle,
+                createdContext.nativeHandle,
+            )
+            cppPointer = UniquePointer(nativePointer, TAG) { pointer ->
+                RiveLog.d(TAG) { "Deleting RenderContextGL native object" }
+                cppDelete(pointer)
+            }
+            display = createdDisplay
+            config = createdConfig
+            context = createdContext
+        } catch (failure: Throwable) {
+            cleanupPartiallyInitializedEGL(createdDisplay, createdContext, failure)
+            throw failure
+        }
+    }
     private external fun cppConstructor(display: Long, context: Long): Long
     private external fun cppDelete(pointer: Long)
 
@@ -143,42 +173,6 @@ internal class RenderContextGL private constructor(
 
     companion object {
         const val TAG = "Rive/RenderContextGL"
-
-        /**
-         * Creates an initialized [RenderContextGL], cleaning up any partially allocated EGL
-         * resources if initialization fails.
-         *
-         * @return The initialized [RenderContextGL].
-         * @throws RiveInitializationException If creating EGL or native context resources fails.
-         */
-        internal fun create(): RenderContextGL = create(::RenderContextGL)
-
-        /**
-         * Creates an initialized [RenderContextGL] using an injectable context constructor seam.
-         *
-         * Allocates the display, config, and context, then delegates construction to
-         * [renderContextFactory] inside a failure boundary that cleans up any allocated EGL
-         * resources before rethrowing.
-         *
-         * @param renderContextFactory Constructs [RenderContextGL] and initializes native state.
-         * @return The initialized [RenderContextGL].
-         * @throws Throwable Rethrows any initialization failure after cleanup completes.
-         */
-        @VisibleForTesting
-        internal fun create(
-            renderContextFactory: (EGLDisplay, EGLConfig, EGLContext) -> RenderContextGL,
-        ): RenderContextGL {
-            val display = createDisplay()
-            var context: EGLContext? = null
-            try {
-                val config = createConfig(display)
-                context = createContext(display, config)
-                return renderContextFactory(display, config, context)
-            } catch (failure: Throwable) {
-                cleanupPartiallyInitializedEGL(display, context, failure)
-                throw failure
-            }
-        }
 
         /**
          * Destroys any partially initialized EGL context and terminates [display], attaching any
@@ -340,14 +334,6 @@ internal class RenderContextGL private constructor(
 
             return context
         }
-    }
-
-    private val cppPointer = UniquePointer(
-        cppConstructor(display.nativeHandle, context.nativeHandle),
-        TAG
-    ) { pointer ->
-        RiveLog.d(TAG) { "Deleting RenderContextGL native object" }
-        cppDelete(pointer)
     }
 
     /** The native pointer to the RenderContextGL object. */

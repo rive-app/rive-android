@@ -16,6 +16,10 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.mockk.verifyOrder
 
+private const val DISPLAY_HANDLE = 10L
+private const val CONTEXT_HANDLE = 20L
+private const val NATIVE_CONTEXT_POINTER = 30L
+
 class RenderContextGLUnitTest : FunSpec({
     lateinit var display: EGLDisplay
     lateinit var config: EGLConfig
@@ -26,6 +30,8 @@ class RenderContextGLUnitTest : FunSpec({
         display = mockk()
         config = mockk()
         context = mockk()
+        every { display.nativeHandle } returns DISPLAY_HANDLE
+        every { context.nativeHandle } returns CONTEXT_HANDLE
         every { EGL14.eglGetDisplay(any()) } returns display
         every { EGL14.eglInitialize(display, any(), any(), any(), any()) } returns true
         every {
@@ -44,47 +50,54 @@ class RenderContextGLUnitTest : FunSpec({
 
     afterTest { unmockkStatic(EGL14::class) }
 
-    test("Create returns the created RenderContextGL without cleaning up on success") {
-        val expectedRenderContext = mockk<RenderContextGL>()
+    test("Constructor initializes RenderContextGL without cleaning up on success") {
+        val observedHandles = mutableListOf<Long>()
 
-        val result = RenderContextGL.create { _, _, _ -> expectedRenderContext }
+        val result = RenderContextGL { displayHandle, contextHandle ->
+            observedHandles.add(displayHandle)
+            observedHandles.add(contextHandle)
+            NATIVE_CONTEXT_POINTER
+        }
 
-        result shouldBe expectedRenderContext
+        result.display shouldBe display
+        result.context shouldBe context
+        result.nativeObjectPointer shouldBe NATIVE_CONTEXT_POINTER
+        observedHandles shouldBe listOf(DISPLAY_HANDLE, CONTEXT_HANDLE)
         verify(exactly = 0) { EGL14.eglDestroyContext(any(), any()) }
         verify(exactly = 0) { EGL14.eglTerminate(any()) }
     }
 
-    test("Create does not clean up EGL when initializing the display fails") {
+    test("Constructor does not clean up EGL when initializing the display fails") {
         every { EGL14.eglInitialize(display, any(), any(), any(), any()) } returns false
 
         shouldThrow<RiveInitializationException> {
-            RenderContextGL.create { _, _, _ -> error("Should not create RenderContextGL") }
+            RenderContextGL { _, _ -> error("Should not initialize native context") }
         }
 
         verify(exactly = 0) { EGL14.eglDestroyContext(any(), any()) }
         verify(exactly = 0) { EGL14.eglTerminate(any()) }
     }
 
-    test("Create terminates the EGL display when choosing a config fails") {
+    test("Constructor terminates the EGL display when choosing a config fails") {
         every {
             EGL14.eglChooseConfig(display, any(), any(), any(), any(), any(), any(), any())
         } returns false
 
         shouldThrow<RiveInitializationException> {
-            RenderContextGL.create { _, _, _ -> error("Should not create RenderContextGL") }
+            RenderContextGL { _, _ -> error("Should not initialize native context") }
         }
 
         verify(exactly = 0) { EGL14.eglDestroyContext(any(), any()) }
         verify(exactly = 1) { EGL14.eglTerminate(display) }
     }
 
-    test("Create terminates the EGL display when creating a context fails") {
+    test("Constructor terminates the EGL display when creating a context fails") {
         every {
             EGL14.eglCreateContext(display, config, any(), any(), any())
         } returns EGL14.EGL_NO_CONTEXT
 
         shouldThrow<RiveInitializationException> {
-            RenderContextGL.create { _, _, _ -> error("Should not create RenderContextGL") }
+            RenderContextGL { _, _ -> error("Should not initialize native context") }
         }
 
         verify(exactly = 0) { EGL14.eglDestroyContext(any(), any()) }
@@ -92,12 +105,12 @@ class RenderContextGLUnitTest : FunSpec({
     }
 
     test(
-        "Create destroys the EGL context and terminates the display when native initialization throws"
+        "Constructor destroys the EGL context and terminates the display when native initialization throws"
     ) {
         val expectedError = UnsatisfiedLinkError("Native library not loaded")
 
         val failure = shouldThrow<UnsatisfiedLinkError> {
-            RenderContextGL.create { _, _, _ -> throw expectedError }
+            RenderContextGL { _, _ -> throw expectedError }
         }
 
         failure shouldBe expectedError
@@ -108,13 +121,13 @@ class RenderContextGLUnitTest : FunSpec({
     }
 
     test(
-        "Create terminates the EGL display when destroying the EGL context returns false during cleanup"
+        "Constructor terminates the EGL display when destroying the EGL context returns false during cleanup"
     ) {
         val expectedError = UnsatisfiedLinkError("Native library not loaded")
         every { EGL14.eglDestroyContext(display, context) } returns false
 
         val failure = shouldThrow<UnsatisfiedLinkError> {
-            RenderContextGL.create { _, _, _ -> throw expectedError }
+            RenderContextGL { _, _ -> throw expectedError }
         }
 
         failure shouldBe expectedError
@@ -126,14 +139,14 @@ class RenderContextGLUnitTest : FunSpec({
     }
 
     test(
-        "Create terminates the EGL display and suppresses the error when destroying the EGL context throws"
+        "Constructor terminates the EGL display and suppresses the error when destroying the EGL context throws"
     ) {
         val expectedError = UnsatisfiedLinkError("Native library not loaded")
         val cleanupError = RuntimeException("eglDestroyContext threw")
         every { EGL14.eglDestroyContext(display, context) } throws cleanupError
 
         val failure = shouldThrow<UnsatisfiedLinkError> {
-            RenderContextGL.create { _, _, _ -> throw expectedError }
+            RenderContextGL { _, _ -> throw expectedError }
         }
 
         failure shouldBe expectedError
