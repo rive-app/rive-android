@@ -7,6 +7,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.os.Build
 import android.view.Surface
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import app.rive.RiveInitializationException
 import app.rive.RiveLog
@@ -91,26 +92,54 @@ internal abstract class RenderContext : CheckableAutoCloseable {
 }
 
 /**
- * An OpenGL ES rendering context implementation of [RenderContext].
+ * OpenGL ES rendering context implementation of [RenderContext].
  *
  * It creates and manages an EGL display, config, and context for rendering with OpenGL ES 2.0.
+ * Any partially initialized EGL resources are released if initialization fails.
  *
  * ⚠️ As it contains native resources, it implements [CheckableAutoCloseable] and should be
  * [closed][CheckableAutoCloseable.close] when no longer needed, unless it is passed to a
  * [CommandQueue], in which case it assumes ownership of this object and will close it when it is
  * disposed.
  *
- * @param display The EGL display.
- * @param config The EGL config.
- * @param context The EGL context.
- * @throws RiveInitializationException If unable to create or initialize any EGL resources.
+ * @throws RiveInitializationException If unable to create or initialize EGL or native OpenGL
+ *    resources.
  */
-internal data class RenderContextGL(
-    val display: EGLDisplay = createDisplay(),
-    val config: EGLConfig = createConfig(display),
-    val context: EGLContext = createContext(display, config),
-) : RenderContext(),
-    CheckableAutoCloseable {
+internal class RenderContextGL @VisibleForTesting internal constructor(
+    createNativeContext: ((Long, Long) -> Long)?,
+) : RenderContext() {
+    /** The EGL display owned by this context. */
+    val display: EGLDisplay
+    private val config: EGLConfig
+
+    /** The EGL context owned by this render context. */
+    val context: EGLContext
+    private val cppPointer: UniquePointer
+
+    /** Creates an OpenGL ES [RenderContextGL] backed by the native runtime. */
+    internal constructor() : this(createNativeContext = null)
+
+    init {
+        display = createDisplay()
+        var createdContext: EGLContext? = null
+        try {
+            config = createConfig(display)
+            createdContext = createContext(display, config)
+            context = createdContext
+            val nativePointer = (createNativeContext ?: ::cppConstructor)(
+                display.nativeHandle,
+                context.nativeHandle,
+            )
+            cppPointer = UniquePointer(nativePointer, TAG) { pointer ->
+                RiveLog.d(TAG) { "Deleting RenderContextGL native object" }
+                cppDelete(pointer)
+            }
+        } catch (failure: Throwable) {
+            cleanupPartiallyInitializedEGL(display, createdContext, failure)
+            throw failure
+        }
+    }
+
     private external fun cppConstructor(display: Long, context: Long): Long
     private external fun cppDelete(pointer: Long)
 
@@ -143,6 +172,40 @@ internal data class RenderContextGL(
 
     companion object {
         const val TAG = "Rive/RenderContextGL"
+
+        /**
+         * Destroys any partially initialized EGL context and terminates [display], attaching any
+         * cleanup exceptions to [failure] as suppressed exceptions.
+         */
+        private fun cleanupPartiallyInitializedEGL(
+            display: EGLDisplay,
+            context: EGLContext?,
+            failure: Throwable,
+        ) {
+            if (context != null) {
+                cleanupEGLStep("eglDestroyContext", failure) {
+                    EGL14.eglDestroyContext(display, context)
+                }
+            }
+            cleanupEGLStep("eglTerminate", failure) {
+                EGL14.eglTerminate(display)
+            }
+        }
+
+        /**
+         * Runs an EGL cleanup [step] for [operation], logging failures and attaching any thrown
+         * exception to [failure] as a suppressed exception.
+         */
+        private fun cleanupEGLStep(operation: String, failure: Throwable, step: () -> Boolean) {
+            try {
+                if (!step()) {
+                    val error = EGLError.errorString(EGL14.eglGetError())
+                    RiveLog.e(TAG) { "$operation failed during cleanup with error: $error" }
+                }
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
+        }
 
         /**
          * Gets and initializes the EGL display.
@@ -270,14 +333,6 @@ internal data class RenderContextGL(
 
             return context
         }
-    }
-
-    private val cppPointer = UniquePointer(
-        cppConstructor(display.nativeHandle, context.nativeHandle),
-        TAG
-    ) { pointer ->
-        RiveLog.d(TAG) { "Deleting RenderContextGL native object" }
-        cppDelete(pointer)
     }
 
     /** The native pointer to the RenderContextGL object. */

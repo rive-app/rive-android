@@ -146,6 +146,22 @@ class CommandQueueUnitTest : FunSpec({
         verify(exactly = 0) { commandQueueBridgeMock.cppCreateListeners(any(), any()) }
     }
 
+    test("Constructor closes render context when native startup throws UnsatisfiedLinkError") {
+        val expectedError = UnsatisfiedLinkError("Native library not loaded")
+        every {
+            commandQueueBridgeMock.cppConstructor(RENDER_CONTEXT_ADDR)
+        } throws expectedError
+
+        val error = shouldThrow<UnsatisfiedLinkError> {
+            CommandQueue(renderContextMock, commandQueueBridgeMock)
+        }
+
+        error shouldBe expectedError
+        verify(exactly = 1) { renderContextMock.close() }
+        verify(exactly = 0) { commandQueueBridgeMock.cppCreateListeners(any(), any()) }
+        verify(exactly = 0) { commandQueueBridgeMock.cppDelete(any()) }
+    }
+
     test("Affected firmware overrides OpenGL without creating an OpenGL context") {
         val attempts = mutableListOf<RenderBackend>()
         CommandQueue(
