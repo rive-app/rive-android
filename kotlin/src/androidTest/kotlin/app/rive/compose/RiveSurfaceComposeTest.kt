@@ -1,5 +1,6 @@
 package app.rive.compose
 
+import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.view.TextureView
@@ -40,6 +41,37 @@ import org.junit.runner.RunWith
 class RiveSurfaceComposeTest : RiveAndroidTest() {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    /** A paused artboard has only one draw to publish its authored fill to the TextureView. */
+    @Test
+    fun rive_firstWindowFrame_containsDrawnPixels() = runBlocking<Unit> {
+        val resources = loadDefaultRiveResources(R.raw.empty)
+        val firstPixel = AtomicReference<Int>()
+        composeRule.setContent {
+            Rive(
+                file = resources.file,
+                modifier = Modifier.size(64.dp),
+                artboard = resources.artboard,
+                stateMachine = resources.stateMachine,
+                playing = false,
+                onBitmapAvailable = { getBitmap ->
+                    val bitmap = getBitmap()
+                    firstPixel.compareAndSet(
+                        null,
+                        bitmap.getPixel(
+                            bitmap.width / 2,
+                            bitmap.height / 2
+                        )
+                    )
+                },
+            )
+        }
+        composeRule.awaitWithWallClock(
+            timeoutMessage = { "TextureView did not receive the first frame" },
+        ) { firstPixel.get() != null }
+        // empty.riv has an opaque #282828 artboard fill.
+        assertEquals(Color.rgb(40, 40, 40), firstPixel.get())
+    }
 
     /** Verifies invalid dimensions defer ownership until a positive size callback arrives. */
     @Test

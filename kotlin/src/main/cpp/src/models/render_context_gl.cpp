@@ -312,7 +312,20 @@ rive::gpu::RenderTarget* RenderContextGL::createRenderTarget(
 rive::gpu::RenderTarget* RenderContextGL::beginFrame(RenderSurface* surface)
 {
   auto* glSurface = static_cast<RenderSurfaceGL*>(surface);
-  auto eglSurface = glSurface->eglSurface();
+  auto eglSurface = glSurface->getOrCreateEGLSurface(eglDisplay);
+  if (eglSurface == EGL_NO_SURFACE)
+  {
+    const EGLint error = eglGetError();
+    RiveLogE(
+        TAG_RC,
+        "Failed to create EGL window surface: %s",
+        errorString(error).c_str());
+    if (isContextLostEGLError(error))
+    {
+      markContextLost("eglCreateWindowSurface");
+    }
+    return nullptr;
+  }
 
   // Capture the old drawable before eglMakeCurrent(), after which querying
   // EGL_DRAW would necessarily return eglSurface. Although FBOs belong to

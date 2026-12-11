@@ -25,6 +25,7 @@ import app.rive.RiveShutdownException
  * @param owningCommandQueue Command queue that owns this surface and performs ordered disposal. The
  *    surface acquires its own reference so the queue stays alive until surface disposal has run.
  * @param surfaceNativePointer Opaque native backend surface resource owned by this surface.
+ * @param deleteNativeSurface Releases the native holder and its backend resources.
  * @param drawKey The key used to uniquely identify the draw operation in the CommandQueue.
  * @param width The width of the surface in pixels.
  * @param height The height of the surface in pixels.
@@ -46,12 +47,14 @@ abstract class RiveSurface internal constructor(
      * instead.
      */
     val resizable: Boolean,
+    deleteNativeSurface: (Long) -> Unit = ::cppDeleteSurface,
 ) : CheckableAutoCloseable {
     companion object {
         /**
          * Deletes a native surface resource.
          *
-         * Normal surface disposal calls this on the command server thread through [dispose].
+         * The default [dispose] path calls this on the Rive worker. GL window surfaces use
+         * [RenderContextGL.deleteWindowSurface] to release the EGL surface and native holder.
          * Creation-failure cleanup may call it from the creating thread before the surface has ever
          * been used for rendering.
          */
@@ -84,7 +87,7 @@ abstract class RiveSurface internal constructor(
         "RiveSurface ${drawKey.handle}"
     ) { pointer ->
         RiveLog.d("Rive/Surface") { "Deleting Rive native surface" }
-        cppDeleteSurface(pointer)
+        deleteNativeSurface(pointer)
     }
 
     private val closer = CloseOnce("RiveSurface ${drawKey.handle}") {
@@ -248,18 +251,9 @@ abstract class RiveSurface internal constructor(
 }
 
 /**
- * A collection of three surface properties needed for rendering.
- * - An EGLSurface, created from an Android Surface
- * - An opaque native GL surface resource
- * - A draw key, which uniquely identifies draw operations in the CommandQueue
+ * An Android window whose EGL surface is created on the first worker draw.
  *
- * Meant for use with and created from a [RenderContextGL].
- *
- * ⚠️ This class assumes ownership of all resources and should be [closed][RiveSurface.close] when
- * no longer needed.
- *
- * @param eglSurface The EGLSurface created from the Android Surface.
- * @param renderContext Owning GL context used to switch away before surface destruction.
+ * @param renderContext Owning GL context used to release the EGL window before the Android surface.
  * @param closeableSurface Android surface source closed after the EGL surface is destroyed.
  * @param commandQueue Command queue that owns this surface and performs ordered disposal.
  * @param nativeSurfacePointer Opaque native GL surface resource owned by this surface.
@@ -269,8 +263,7 @@ abstract class RiveSurface internal constructor(
  * @param resizable Whether the backing Android surface can resize in place.
  */
 internal class RiveSurfaceGL(
-    private val eglSurface: EGLSurface,
-    private val renderContext: RenderContextGL,
+    renderContext: RenderContextGL,
     private val closeableSurface: CloseableSurface,
     commandQueue: CommandQueue,
     nativeSurfacePointer: Long,
@@ -284,36 +277,13 @@ internal class RiveSurfaceGL(
     drawKey,
     width,
     height,
-    resizable
-),
-    AutoCloseable {
-    companion object {
-        const val TAG = "Rive/SurfaceGL"
-    }
-
-    /**
-     * Destroys the EGLSurface, releases the Android surface source, and calls the super class to
-     * dispose of its resources.
-     *
-     * Each step runs even if an earlier one fails, so one failure does not leak the remaining
-     * resources.
-     *
-     * Runs on the command server thread. See the note in [close].
-     *
-     * @throws RiveShutdownException If unable to destroy the EGL surface.
-     */
+    resizable,
+    deleteNativeSurface = renderContext::deleteWindowSurface,
+) {
+    /** Releases EGL and the native window before releasing their Android backing surface. */
     @WorkerThread
     override fun dispose() {
-        try {
-            // Destroy the EGL surface, then release the Android surface source that backed it...
-            closeableSurface.use {
-                RiveLog.d(TAG) { "Destroying EGL surface" }
-                renderContext.destroySurface(eglSurface)
-            }
-        } finally {
-            // ... Then dispose of base class resources
-            super.dispose()
-        }
+        closeableSurface.use { super.dispose() }
     }
 }
 

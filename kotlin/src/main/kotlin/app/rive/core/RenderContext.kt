@@ -118,14 +118,15 @@ internal data class RenderContextGL(
     private external fun cppDestroySurface(contextPointer: Long, surface: Long): Int
 
     /**
-     * Releases an EGL surface, keeping the worker's EGL context current when possible.
+     * Releases a capture pbuffer on the Rive worker, keeping its EGL context current when possible.
      *
      * If the worker cannot switch to its background pbuffer first, it unbinds the EGL context,
      * still destroys the surface so it is not leaked, and makes the pbuffer current again if the
      * context still works. If that also fails, the render context is marked as lost.
      *
-     * Call on the command-server thread, before releasing the Android backing surface.
-     * @param surface Window or capture pbuffer surface owned by this context.
+     * GL window surfaces use [deleteWindowSurface] for disposal.
+     *
+     * @param surface Capture pbuffer owned by this context.
      * @throws RiveShutdownException If destroying the surface fails.
      */
     @WorkerThread
@@ -140,6 +141,33 @@ internal data class RenderContextGL(
 
     /** Creates a native GL surface wrapper for an EGL surface. */
     private external fun cppCreateSurface(eglSurface: Long, width: Int, height: Int): Long
+
+    /** Acquires the native window. The worker connects EGL on its first draw. */
+    private external fun cppCreateWindowSurface(
+        surface: Surface,
+        config: Long,
+        width: Int,
+        height: Int,
+    ): Long
+
+    /** Releases the EGL surface and its native window reference on the worker. */
+    private external fun cppDeleteWindowSurface(context: Long, surface: Long): Int
+
+    /**
+     * Releases a window holder, including one closed before its first draw.
+     *
+     * @param surfacePointer Native GL window holder owned by this context.
+     * @throws RiveShutdownException If EGL surface destruction fails.
+     */
+    @WorkerThread
+    fun deleteWindowSurface(surfacePointer: Long) {
+        val error = cppDeleteWindowSurface(nativeObjectPointer, surfacePointer)
+        if (error != EGL14.EGL_SUCCESS) {
+            throw RiveShutdownException(
+                "Unable to destroy EGL surface: ${EGLError.errorString(error)}"
+            )
+        }
+    }
 
     companion object {
         const val TAG = "Rive/RenderContextGL"
@@ -326,8 +354,8 @@ internal data class RenderContextGL(
      * @param commandQueue The owning command queue. The created surface acquires a reference so it
      *    can later schedule ordered disposal.
      * @return The created [RiveSurfaceGL].
-     * @throws RiveRenderException If the backing Android surface is invalid or EGL window surface
-     *    creation fails.
+     * @throws RiveRenderException If the backing Android surface is invalid or its native window
+     *    cannot be acquired.
      * @throws RiveResourceClosedException If the surface cannot acquire the disposed Rive worker.
      */
     @Throws(RiveRenderException::class, RiveResourceClosedException::class)
@@ -340,30 +368,12 @@ internal data class RenderContextGL(
             throw RiveRenderException("Unable to create Android Surface")
         }
 
-        RiveLog.d(TAG) { "Creating EGL window surface" }
-        val eglSurface = EGL14.eglCreateWindowSurface(
-            display,
-            config,
-            surface.surface,
-            intArrayOf(EGL14.EGL_NONE),
-            0
-        )
-        if (eglSurface == EGL14.EGL_NO_SURFACE) {
-            val error = EGLError.errorString(EGL14.eglGetError())
-            RiveLog.e(TAG) { "eglCreateWindowSurface failed with error: $error" }
-            throw RiveRenderException("Unable to create EGL surface", Throwable(error))
-        }
-
-        var nativeSurface = 0L
+        val width = surface.width
+        val height = surface.height
+        val nativeSurface =
+            cppCreateWindowSurface(surface.surface, config.nativeHandle, width, height)
         return try {
-            val width = surface.width
-            val height = surface.height
-            RiveLog.d(TAG) { "Created EGL surface ($width x $height)" }
-
-            nativeSurface = cppCreateSurface(eglSurface.nativeHandle, width, height)
-
-            val riveSurface = RiveSurfaceGL(
-                eglSurface,
+            RiveSurfaceGL(
                 this,
                 surface,
                 commandQueue,
@@ -373,14 +383,9 @@ internal data class RenderContextGL(
                 height,
                 surface.resizable
             )
-            nativeSurface = 0L
-            riveSurface
         } catch (e: Throwable) {
-            // Do not leak the EGL surface if we failed to create the RiveSurfaceGL wrapper.
-            EGL14.eglDestroySurface(display, eglSurface)
-            if (nativeSurface != 0L) {
-                RiveSurface.cppDeleteSurface(nativeSurface)
-            }
+            // No draw could have been queued before the wrapper was returned.
+            RiveSurface.cppDeleteSurface(nativeSurface)
             throw e
         }
     }

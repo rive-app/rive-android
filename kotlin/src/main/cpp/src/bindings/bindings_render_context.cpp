@@ -72,6 +72,45 @@ extern "C"
         static_cast<uint32_t>(height)));
   }
 
+  JNIEXPORT jlong JNICALL
+  Java_app_rive_core_RenderContextGL_cppCreateWindowSurface(
+      JNIEnv* env,
+      jobject,
+      jobject surface,
+      jlong config,
+      jint width,
+      jint height)
+  {
+    auto* window = ANativeWindow_fromSurface(env, surface);
+    if (window == nullptr)
+    {
+      throwRenderException(env, "Unable to acquire Android native window");
+      return 0;
+    }
+    return surfaceToLong(new RenderSurfaceGL(
+        window,
+        reinterpret_cast<EGLConfig>(config),
+        width,
+        height));
+  }
+
+  JNIEXPORT jint JNICALL
+  Java_app_rive_core_RenderContextGL_cppDeleteWindowSurface(
+      JNIEnv*,
+      jobject,
+      jlong contextRef,
+      jlong surfaceRef)
+  {
+    std::unique_ptr<RenderSurfaceGL> surface(static_cast<RenderSurfaceGL*>(
+        reinterpret_cast<RenderSurface*>(surfaceRef)));
+    if (surface->eglSurface() == EGL_NO_SURFACE)
+    {
+      return EGL_SUCCESS;
+    }
+    return reinterpret_cast<RenderContextGL*>(contextRef)
+        ->destroySurface(surface->eglSurface());
+  }
+
   JNIEXPORT void JNICALL Java_app_rive_core_RiveSurface_cppDeleteSurfaceNative(
       JNIEnv*,
       jclass,

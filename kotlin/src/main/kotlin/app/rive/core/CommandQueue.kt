@@ -1045,7 +1045,7 @@ class CommandQueue internal constructor(
      *
      * ⚠️ The returned surface must be [closed][RiveSurface.close] when no longer needed.
      *
-     * Uses the concrete render context to create an appropriate surface for the backend.
+     * OpenGL acquires the native window here and connects EGL on the worker at the first draw.
      *
      * @param surface Owned Android surface source. This command queue takes ownership and closes it
      *    if surface creation fails or when the created [RiveSurface] is destroyed on the command

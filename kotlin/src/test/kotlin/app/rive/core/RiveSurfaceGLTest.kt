@@ -24,13 +24,11 @@ class RiveSurfaceGLTest : FunSpec({
 
     afterTest { unmockkObject(RiveSurface) }
 
-    test(
-        "Close releases the Android surface and native surface when destroying the EGL surface fails"
-    ) {
+    test("Close releases the Android surface when deleting the window surface fails") {
         val closeableSurface = mockk<CloseableSurface>(relaxed = true)
+        val context = failingRenderContext()
         val surface = RiveSurfaceGL(
-            eglSurface = mockk<EGLSurface>(),
-            renderContext = failingRenderContext(),
+            renderContext = context,
             closeableSurface = closeableSurface,
             commandQueue = synchronousCommandQueue(),
             nativeSurfacePointer = NATIVE_SURFACE_POINTER,
@@ -43,16 +41,16 @@ class RiveSurfaceGLTest : FunSpec({
         shouldThrow<RiveShutdownException> { surface.close() }
 
         verify { closeableSurface.close() }
-        verify { RiveSurface.cppDeleteSurface(NATIVE_SURFACE_POINTER) }
+        verify { context.deleteWindowSurface(NATIVE_SURFACE_POINTER) }
     }
 
-    test("Close releases the native surface when releasing the Android surface fails") {
+    test("Close requests window deletion even when Android surface release fails") {
         val closeableSurface = mockk<CloseableSurface> {
             every { close() } throws IllegalStateException("Android surface release failed")
         }
+        val context = mockk<RenderContextGL>(relaxed = true)
         val surface = RiveSurfaceGL(
-            eglSurface = mockk<EGLSurface>(),
-            renderContext = mockk<RenderContextGL>(relaxed = true),
+            renderContext = context,
             closeableSurface = closeableSurface,
             commandQueue = synchronousCommandQueue(),
             nativeSurfacePointer = NATIVE_SURFACE_POINTER,
@@ -64,16 +62,16 @@ class RiveSurfaceGLTest : FunSpec({
 
         shouldThrow<IllegalStateException> { surface.close() }
 
-        verify { RiveSurface.cppDeleteSurface(NATIVE_SURFACE_POINTER) }
+        verify { context.deleteWindowSurface(NATIVE_SURFACE_POINTER) }
     }
 
     test("Close throws the EGL surface failure when releasing the Android surface also fails") {
         val closeableSurface = mockk<CloseableSurface> {
             every { close() } throws IllegalStateException("Android surface release failed")
         }
+        val context = failingRenderContext()
         val surface = RiveSurfaceGL(
-            eglSurface = mockk<EGLSurface>(),
-            renderContext = failingRenderContext(),
+            renderContext = context,
             closeableSurface = closeableSurface,
             commandQueue = synchronousCommandQueue(),
             nativeSurfacePointer = NATIVE_SURFACE_POINTER,
@@ -107,6 +105,8 @@ class RiveSurfaceGLTest : FunSpec({
 
 /** @return A render context whose EGL surface destruction always fails. */
 private fun failingRenderContext() = mockk<RenderContextGL> {
+    every { deleteWindowSurface(any()) } throws
+        RiveShutdownException("Unable to destroy EGL surface")
     every { destroySurface(any()) } throws RiveShutdownException("Unable to destroy EGL surface")
 }
 
