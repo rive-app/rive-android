@@ -12,6 +12,7 @@ import app.rive.core.RiveSurface
 import app.rive.core.StateMachineHandle
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
@@ -104,7 +105,9 @@ class HardwareRenderBufferUnitTest : FunSpec({
         source.hasListener.shouldBeTrue()
     }
 
-    test("Constructor completes cleanup when registration and stop throw the same failure") {
+    test(
+        "Constructor completes cleanup when registration and source close throw the same failure"
+    ) {
         val worker = mockk<CommandQueue>(relaxed = true)
         val surface = TestRiveSurface(
             worker,
@@ -117,7 +120,7 @@ class HardwareRenderBufferUnitTest : FunSpec({
         val source = FakeHardwareFrameSource(
             surface,
             listenerRegistrationFailure = failure,
-            stopFailure = failure,
+            closeFailure = failure,
             frameDuringListenerRegistration = bitmap,
         )
 
@@ -131,21 +134,20 @@ class HardwareRenderBufferUnitTest : FunSpec({
         }
 
         error shouldBe failure
-        source.stopCount shouldBe 1
-        surface.closed.shouldBeTrue()
+        source.closeCount shouldBe 1
+        surface.closed.shouldBeFalse()
         verify(exactly = 1) { bitmap.recycle() }
     }
 
-    test("Close stops the frame source and closes its surface exactly once") {
+    test("Close closes the frame source once and leaves surface disposal to it") {
         val subject = HardwareRenderBufferSubject()
 
         subject.buffer.close()
         subject.buffer.close()
 
         subject.buffer.closed.shouldBeTrue()
-        subject.surface.closed.shouldBeTrue()
-        subject.source.stopCount shouldBe 1
-        subject.source.surfaceWasOpenWhenStopped.shouldBeTrue()
+        subject.surface.closed.shouldBeFalse()
+        subject.source.closeCount shouldBe 1
     }
 
     test("A frame already in flight when close begins is recycled") {
@@ -158,10 +160,10 @@ class HardwareRenderBufferUnitTest : FunSpec({
         verify(exactly = 1) { bitmap.recycle() }
     }
 
-    test("Close completes remaining cleanup and preserves failures when source stop fails") {
-        val stopFailure = IllegalStateException("Frame source stop failed")
+    test("Close completes remaining cleanup and preserves failures when source close fails") {
+        val closeFailure = IllegalStateException("Frame source close failed")
         val recycleFailure = IllegalStateException("Bitmap recycle failed")
-        val subject = HardwareRenderBufferSubject(stopFailure = stopFailure)
+        val subject = HardwareRenderBufferSubject(closeFailure = closeFailure)
         val current = testBitmap()
         val pending = testBitmap(recycleFailure)
         subject.source.emitFrame(current)
@@ -170,10 +172,10 @@ class HardwareRenderBufferUnitTest : FunSpec({
 
         val error = shouldThrow<IllegalStateException> { subject.buffer.close() }
 
-        error shouldBe stopFailure
+        error shouldBe closeFailure
         error.suppressed.toList() shouldContainExactly listOf(recycleFailure)
         subject.buffer.closed.shouldBeTrue()
-        subject.surface.closed.shouldBeTrue()
+        subject.surface.closed.shouldBeFalse()
         verify(exactly = 1) { pending.recycle() }
         verify(exactly = 1) { current.recycle() }
     }
@@ -397,7 +399,7 @@ class HardwareRenderBufferUnitTest : FunSpec({
 
 private class HardwareRenderBufferSubject(
     firstFrameTimeoutMillis: Long = 0L,
-    stopFailure: Throwable? = null,
+    closeFailure: Throwable? = null,
 ) {
     val worker = mockk<CommandQueue>(relaxed = true)
     val foreignWorker = mockk<CommandQueue>(relaxed = true)
@@ -407,7 +409,7 @@ private class HardwareRenderBufferSubject(
         height = HARDWARE_TEST_HEIGHT,
         resizable = false,
     )
-    val source = FakeHardwareFrameSource(surface, stopFailure = stopFailure)
+    val source = FakeHardwareFrameSource(surface, closeFailure = closeFailure)
     val artboard = Artboard(
         ArtboardHandle(HARDWARE_TEST_ARTBOARD_HANDLE),
         worker,
@@ -450,16 +452,13 @@ private class HardwareRenderBufferSubject(
 private class FakeHardwareFrameSource(
     override val surface: RiveSurface,
     private val listenerRegistrationFailure: Throwable? = null,
-    private val stopFailure: Throwable? = null,
+    private val closeFailure: Throwable? = null,
     private val frameDuringListenerRegistration: Bitmap? = null,
 ) : HardwareFrameSource {
     private var listener: HardwareFrameSource.Listener? = null
     private var lastListener: HardwareFrameSource.Listener? = null
 
-    var stopCount = 0
-        private set
-
-    var surfaceWasOpenWhenStopped = false
+    var closeCount = 0
         private set
 
     val hasListener: Boolean
@@ -474,11 +473,11 @@ private class FakeHardwareFrameSource(
         }
     }
 
-    override fun stop() {
-        stopCount += 1
-        surfaceWasOpenWhenStopped = !surface.closed
+    override fun close() {
+        closeCount += 1
         listener = null
-        stopFailure?.let { throw it }
+        // Model the interval before the queued ImageReader cleanup closes the surface.
+        closeFailure?.let { throw it }
     }
 
     /** Publishes [bitmap] to the current listener. */
@@ -486,7 +485,7 @@ private class FakeHardwareFrameSource(
         listener?.onFrame(bitmap)
     }
 
-    /** Simulates a frame callback admitted before [stop] removed the listener. */
+    /** Simulates a frame callback admitted before [close] removed the listener. */
     fun emitInFlightFrame(bitmap: Bitmap) {
         lastListener?.onFrame(bitmap)
     }

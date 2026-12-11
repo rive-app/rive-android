@@ -44,14 +44,14 @@ open class HardwareRenderBufferTest : RiveAndroidTest() {
             buffer.close()
 
             assertTrue(buffer.closed)
+            awaitImageReaderThreadRelease(threadsBeforeConstruction)
             assertTrue(buffer.surface.closed)
-            assertEquals(threadsBeforeConstruction, liveImageReaderThreads())
         }
     }
 
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
-    fun constructor_whenSurfaceCreationFails_stopsImageReaderThread() {
+    fun constructor_whenSurfaceCreationFails_stopsImageReaderThread() = runBlocking {
         val disposedWorker = RiveWorker()
         disposedWorker.release(javaClass.simpleName, "Force surface creation failure")
         assertDisposed(disposedWorker)
@@ -61,8 +61,7 @@ open class HardwareRenderBufferTest : RiveAndroidTest() {
             HardwareRenderBuffer(64, 64, disposedWorker)
         }
 
-        val threadsAfterFailure = liveImageReaderThreads()
-        assertEquals(threadsBeforeConstruction, threadsAfterFailure)
+        awaitImageReaderThreadRelease(threadsBeforeConstruction)
     }
 
     /** Background changes publish fresh frames even when the artboard is unchanged. */
@@ -175,6 +174,13 @@ open class HardwareRenderBufferTest : RiveAndroidTest() {
         Thread.getAllStackTraces().keys.filterTo(mutableSetOf()) { thread ->
             thread.isAlive && thread.name == "Rive/ImageReader"
         }
+
+    /** Waits for any reader threads started since [before] to finish asynchronous teardown. */
+    private suspend fun awaitImageReaderThreadRelease(before: Set<Thread>) {
+        withTimeout(2_000L) {
+            while ((liveImageReaderThreads() - before).isNotEmpty()) delay(10L)
+        }
+    }
 }
 
 /** Runs the same surface publication and draw-skip checks through deferred rendering. */

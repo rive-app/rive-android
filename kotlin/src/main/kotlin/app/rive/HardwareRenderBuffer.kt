@@ -28,8 +28,8 @@ import kotlinx.coroutines.flow.SharedFlow
  * different size, create a new buffer.
  *
  * Ownership/lifecycle:
- * - This class owns an ImageReader surface and a callback thread to receive messages from it, and
- *   must be [closed][close].
+ * - [Close][close] this buffer to release its ImageReader surface and its reference to the shared
+ *   callback thread.
  * - It is expected that there is only a single consumer using [consumeLatestBitmap].
  *
  * Performance:
@@ -37,7 +37,8 @@ import kotlinx.coroutines.flow.SharedFlow
  * - Frame publication notifications are exposed via [frameAvailable].
  *
  * Threading:
- * - Image acquisition and hardware-buffer wrapping run on a dedicated HandlerThread.
+ * - Image acquisition and hardware-buffer wrapping run on a HandlerThread shared by all hardware
+ *   render buffers in the process.
  * - [render] and [consumeLatestBitmap] are safe to call from the caller thread (typically main).
  *
  * API level:
@@ -189,7 +190,7 @@ class HardwareRenderBuffer private constructor(
 
     private val closer = CloseOnce("HardwareRenderBuffer") {
         isClosedFlag = true
-        var cleanupFailure = runCleanupStep(null) { frameSource.stop() }
+        var cleanupFailure = runCleanupStep(null) { frameSource.close() }
         val bitmapsToRecycle = synchronized(bitmapLock) {
             val pending = pendingBitmap
             val current = currentBitmap
@@ -202,7 +203,6 @@ class HardwareRenderBuffer private constructor(
                 cleanupFailure = runCleanupStep(cleanupFailure) { bitmap.recycle() }
             }
         }
-        cleanupFailure = runCleanupStep(cleanupFailure) { surface.close() }
         cleanupFailure?.let { throw it }
     }
 
@@ -223,7 +223,7 @@ class HardwareRenderBuffer private constructor(
         }
     }
 
-    /** Closes this buffer and its owned render surface. */
+    /** Closes this buffer and schedules surface disposal after any active readback. */
     override fun close() = closer.close()
 
     /**
