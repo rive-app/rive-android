@@ -120,27 +120,26 @@ internal class RenderContextGL @VisibleForTesting internal constructor(
     internal constructor() : this(createNativeContext = null)
 
     init {
-        val createdDisplay = createDisplay()
+        display = createDisplay()
         var createdContext: EGLContext? = null
         try {
-            val createdConfig = createConfig(createdDisplay)
-            createdContext = createContext(createdDisplay, createdConfig)
+            config = createConfig(display)
+            createdContext = createContext(display, config)
+            context = createdContext
             val nativePointer = (createNativeContext ?: ::cppConstructor)(
-                createdDisplay.nativeHandle,
-                createdContext.nativeHandle,
+                display.nativeHandle,
+                context.nativeHandle,
             )
             cppPointer = UniquePointer(nativePointer, TAG) { pointer ->
                 RiveLog.d(TAG) { "Deleting RenderContextGL native object" }
                 cppDelete(pointer)
             }
-            display = createdDisplay
-            config = createdConfig
-            context = createdContext
         } catch (failure: Throwable) {
-            cleanupPartiallyInitializedEGL(createdDisplay, createdContext, failure)
+            cleanupPartiallyInitializedEGL(display, createdContext, failure)
             throw failure
         }
     }
+
     private external fun cppConstructor(display: Long, context: Long): Long
     private external fun cppDelete(pointer: Long)
 
