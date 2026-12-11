@@ -1,0 +1,125 @@
+name: Bump Docs Version
+
+# Opens or updates the rive-app/rive-docs pull request that sets `versionAndroid`
+# in docs.json, which the Android install line and the React Native override
+# examples use. release.yml calls this after Maven publication.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Published release tag to show in the docs"
+        required: true
+        type: string
+    secrets:
+      PAT_GITHUB:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing release tag to show in the docs (e.g. 11.17.0)"
+        required: true
+        type: string
+
+# Every run updates the same pull request branch, so runs wait their turn instead
+# of replacing a pending one.
+concurrency:
+  group: bump-docs-version
+  queue: max
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  bump:
+    name: Open the rive-docs pull request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Validate release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          published_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" \
+            --jq 'select(.draft == false) | .tag_name')
+          if [[ "$published_tag" != "$VERSION" ]]; then
+            echo "Expected a published GitHub Release for tag $VERSION" >&2
+            exit 1
+          fi
+
+      # release.yml creates the GitHub Release before it publishes to Maven Central,
+      # and a publish can fail or time out before Maven Central serves the version.
+      # Wait until Maven Central serves it, so the docs never show a version Gradle
+      # can't resolve yet.
+      - name: Wait for Maven Central
+        shell: bash
+        run: |
+          pom="https://repo1.maven.org/maven2/app/rive/rive-android/$VERSION/rive-android-$VERSION.pom"
+          if ! curl --fail --no-progress-meter --head --output /dev/null \
+            --retry 30 --retry-delay 60 --retry-all-errors --max-time 30 "$pom"; then
+            echo "Expected rive-android $VERSION on Maven Central" >&2
+            exit 1
+          fi
+
+      - name: Check out rive-docs
+        uses: actions/checkout@v4
+        with:
+          repository: rive-app/rive-docs
+          token: ${{ secrets.PAT_GITHUB }}
+
+      # Leaves docs.json alone for a release at or below the version in docs.json,
+      # or below the version in an open bump pull request, such as a patch from a
+      # maintenance branch, so the docs never move back. The open pull request's own
+      # version still goes through, so a rerun can finish updating its title and body.
+      - name: Set versionAndroid
+        id: bump
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PAT_GITHUB }}
+        run: |
+          read_version() {
+            sed -n -E 's/^ *"versionAndroid": "([^"]+)",?$/\1/p'
+          }
+          current=$(read_version < docs.json)
+          if [[ -z "$current" ]]; then
+            echo "Expected versionAndroid in docs.json" >&2
+            exit 1
+          fi
+          # A closed pull request or a failed run can leave the branch behind, so only
+          # an open pull request counts.
+          proposed=""
+          open_pr=$(gh pr list --repo rive-app/rive-docs --head automation/bump-android-version \
+            --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$open_pr" ]]; then
+            git fetch --quiet --depth=1 origin automation/bump-android-version
+            proposed=$(git show FETCH_HEAD:docs.json | read_version)
+          fi
+          newest=$(printf '%s\n' "$current" "$proposed" "$VERSION" | sed '/^$/d' | sort -V | tail -n 1)
+          if [[ "$VERSION" == "$current" || "$newest" != "$VERSION" ]]; then
+            echo "Leaving versionAndroid alone: docs.json has $current${proposed:+, the open pull request has $proposed}"
+            exit 0
+          fi
+          sed -i -E "s/^( *\"versionAndroid\": \")[^\"]+/\1$VERSION/" docs.json
+          echo "previous=$current" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        if: steps.bump.outputs.previous != ''
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.PAT_GITHUB }}
+          branch: automation/bump-android-version
+          add-paths: docs.json
+          commit-message: "docs(android): Bump versionAndroid to ${{ env.VERSION }}"
+          title: "docs(android): Bump versionAndroid to ${{ env.VERSION }}"
+          body: |
+            Rive Android ${{ env.VERSION }} is released. This bumps `versionAndroid` from ${{ steps.bump.outputs.previous }}, which the Android install line and the React Native override examples use.
+
+            Release notes: https://github.com/rive-app/rive-android/releases/tag/${{ env.VERSION }}
+          labels: |
+            documentation
+            automated
+          # Whoever ran the release, or this workflow, approves and merges it.
+          reviewers: ${{ github.actor }}

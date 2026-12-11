@@ -269,6 +269,16 @@ jobs:
       PAT_GITHUB: ${{ secrets.PAT_GITHUB }}
       RUNTIME_API_DOCS_ROLE_ARN: ${{ secrets.RUNTIME_API_DOCS_ROLE_ARN }}
 
+  bump-docs-version:
+    needs: publish
+    uses: ./.github/workflows/bump_docs_version.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.publish.outputs.tag }}
+    secrets:
+      PAT_GITHUB: ${{ secrets.PAT_GITHUB }}
+
 
   # Posts "Starting <release> (<version>)" to Slack; notify_result replies in its thread. A Slack problem never holds up the release.
   notify_start:
