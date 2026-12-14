@@ -3,6 +3,7 @@ package app.rive
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.TextureView
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1154,8 +1155,9 @@ private fun UnsettleOnPlaybackStartEffect(
  * @param surfaceWidth The current surface width in pixels.
  * @param surfaceHeight The current surface height in pixels.
  */
+@VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
 @Composable
-private fun UpdateArtboardLayoutEffect(
+internal fun UpdateArtboardLayoutEffect(
     riveWorker: RiveWorker,
     artboard: Artboard,
     stateMachine: StateMachine,
@@ -1173,6 +1175,11 @@ private fun UpdateArtboardLayoutEffect(
     surfaceHeight,
 ) {
     val activeSurface = surface ?: return@LaunchedEffect
+    // Surface destruction can close the captured surface before Compose cancels this effect.
+    if (activeSurface.closed) {
+        RiveLog.d(GENERAL_TAG) { "Surface is closed, skipping layout update" }
+        return@LaunchedEffect
+    }
     when (fit) {
         is Fit.Layout -> {
             traceSection("Rive/Layout/ResizeArtboard") {
