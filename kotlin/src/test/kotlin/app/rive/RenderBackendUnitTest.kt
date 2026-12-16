@@ -2,6 +2,7 @@ package app.rive
 
 import android.os.Build
 import app.rive.core.hasKnownOpenGLDriverIssue
+import app.rive.core.hasKnownVulkanDriverIssue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 
@@ -61,5 +62,76 @@ class RenderBackendUnitTest : FunSpec({
         hasKnownOpenGLDriverIssue("Other", "A402FC", "V54RS51B", "2026-08-01") shouldBe false
         hasKnownOpenGLDriverIssue("FCNT", "Other", "V54RS51B", "2026-08-01") shouldBe false
         hasKnownOpenGLDriverIssue(null, null, null, "2026-08-01") shouldBe false
+    }
+
+    test("Vulkan request falls back to OpenGL when a known Vulkan driver issue applies") {
+        val backend = effectiveRenderBackend(
+            RenderBackend.Vulkan,
+            Build.VERSION_CODES.Q,
+            disableVulkan = true,
+        )
+
+        backend shouldBe RenderBackend.OpenGL
+    }
+
+    test("HONOR devices on API 34 and newer prohibit Vulkan via manufacturer or brand") {
+        val honorVendors = listOf("HONOR" to "HONOR", "honor" to "other", "HUAWEI" to "HONOR")
+        val affectedSdks = listOf(
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            Build.VERSION_CODES.VANILLA_ICE_CREAM,
+            36,
+        )
+
+        for ((manufacturer, brand) in honorVendors) {
+            for (sdkInt in affectedSdks) {
+                hasKnownVulkanDriverIssue(manufacturer, brand, sdkInt) shouldBe true
+            }
+        }
+    }
+
+    test("HUAWEI and HONOR devices on API 29 prohibit Vulkan via manufacturer or brand") {
+        val affectedVendors = listOf(
+            "HUAWEI" to "HUAWEI",
+            "huawei" to "other",
+            "Other" to "HUAWEI",
+            "HONOR" to "HONOR",
+            "HUAWEI" to "HONOR",
+        )
+
+        for ((manufacturer, brand) in affectedVendors) {
+            hasKnownVulkanDriverIssue(manufacturer, brand, Build.VERSION_CODES.Q) shouldBe true
+        }
+    }
+
+    test("HONOR and HUAWEI devices on unaffected API levels allow Vulkan") {
+        val unaffectedHonorSdks = listOf(
+            Build.VERSION_CODES.P,
+            Build.VERSION_CODES.R,
+            Build.VERSION_CODES.S,
+            Build.VERSION_CODES.TIRAMISU,
+        )
+        val unaffectedHuaweiSdks = listOf(
+            Build.VERSION_CODES.P,
+            Build.VERSION_CODES.R,
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+        )
+
+        for (sdkInt in unaffectedHonorSdks) {
+            hasKnownVulkanDriverIssue("HONOR", "HONOR", sdkInt) shouldBe false
+        }
+        for (sdkInt in unaffectedHuaweiSdks) {
+            hasKnownVulkanDriverIssue("HUAWEI", "HUAWEI", sdkInt) shouldBe false
+        }
+    }
+
+    test("Unrelated or null vendors allow Vulkan on affected API levels") {
+        val unrelatedVendors = listOf("Google" to "google", "samsung" to "samsung", null to null)
+        val affectedSdks = listOf(Build.VERSION_CODES.Q, Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+
+        for ((manufacturer, brand) in unrelatedVendors) {
+            for (sdkInt in affectedSdks) {
+                hasKnownVulkanDriverIssue(manufacturer, brand, sdkInt) shouldBe false
+            }
+        }
     }
 })

@@ -1,6 +1,7 @@
 package app.rive
 
 import android.os.Build
+import app.rive.core.hasKnownVulkanDriverIssue
 
 /** The preferred GPU rendering backend to use. */
 enum class RenderBackend {
@@ -22,13 +23,19 @@ enum class RenderBackend {
  *
  * @param renderBackend Caller-requested backend preference.
  * @param sdkInt Android API level to evaluate. Defaults to the device API level.
- * @return [RenderBackend.Vulkan] only when Vulkan was requested and the API level can support it;
- *    otherwise [RenderBackend.OpenGL].
+ * @param disableVulkan Whether a known driver defect prohibits Vulkan.
+ * @return [RenderBackend.Vulkan] only when Vulkan was requested, the API level can support it,
+ *    and no known Vulkan driver issue applies; otherwise [RenderBackend.OpenGL].
  */
 internal fun effectiveRenderBackend(
     renderBackend: RenderBackend,
     sdkInt: Int = Build.VERSION.SDK_INT,
-): RenderBackend = if (renderBackend == RenderBackend.Vulkan && sdkInt >= Build.VERSION_CODES.Q) {
+    disableVulkan: Boolean = hasKnownVulkanDriverIssue(sdkInt = sdkInt),
+): RenderBackend = if (
+    renderBackend == RenderBackend.Vulkan &&
+    sdkInt >= Build.VERSION_CODES.Q &&
+    !disableVulkan
+) {
     RenderBackend.Vulkan
 } else {
     RenderBackend.OpenGL
