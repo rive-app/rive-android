@@ -9,7 +9,7 @@ local rive_runtime_dir = os.getenv('RIVE_RUNTIME_DIR')
 -- Build the Rive Renderer
 dofile(path.join(rive_runtime_dir, 'renderer/premake5_pls_renderer.lua'))
 -- Build the Rive C++ Runtime
-dofile(path.join(rive_runtime_dir, 'premake5_v2.lua'))
+dofile(path.join(rive_runtime_dir, 'premake5.lua'))
 
 -- Keep debug information for the release symbols artifact without changing optimization or LTO.
 -- Apply this at workspace scope so the core, renderer, and static dependencies all inherit it.
