@@ -4212,6 +4212,40 @@ class CommandQueue internal constructor(
     )
 
     /**
+     * Ends a press without activating the target, then exits at the last known position.
+     *
+     * @param stateMachineHandle State machine that received the press.
+     * @param fit Fit used to render the artboard.
+     * @param surfaceWidth Surface width in pixels.
+     * @param surfaceHeight Surface height in pixels.
+     * @param pointerID Identifier of the pressed pointer.
+     * @param pointerX Last known surface X coordinate.
+     * @param pointerY Last known surface Y coordinate.
+     * @throws RiveResourceClosedException If the worker has been disposed.
+     */
+    @Throws(RiveResourceClosedException::class)
+    internal fun pointerCancel(
+        stateMachineHandle: StateMachineHandle,
+        fit: Fit,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        pointerX: Float,
+        pointerY: Float,
+    ) = bridge.cppPointerCancel(
+        requireNativePointer(),
+        stateMachineHandle.handle,
+        fit.nativeMapping,
+        fit.alignment.nativeMapping,
+        fit.scaleFactor,
+        surfaceWidth,
+        surfaceHeight,
+        pointerID,
+        pointerX,
+        pointerY
+    )
+
+    /**
      * Notify the state machine that the pointer (typically a user's touch) has exited the surface.
      * This is used to interact with the state machine, triggering pointer events.
      *

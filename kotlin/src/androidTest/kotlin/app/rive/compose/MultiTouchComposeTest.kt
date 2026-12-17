@@ -1,6 +1,7 @@
 package app.rive.compose
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -10,7 +11,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.rive.Alignment
 import app.rive.Fit
 import app.rive.Result
 import app.rive.Rive
@@ -73,16 +76,27 @@ class MultiTouchComposeTest : RiveAndroidTest() {
     }
 
     /**
-     * Shows the five-column fixture and returns its bound view model instance.
+     * Shows the requested fixture and returns its bound view model instance.
      *
      * @param playing Whether to advance continuously while the surface is displayed.
+     * @param fit Mapping used for rendering and input.
+     * @param modifier Surface sizing for the fixture.
+     * @param resource Raw Rive fixture to load.
+     * @param artboardName Artboard to display, or null for the default.
      */
-    private fun showSurface(playing: Boolean = true): ViewModelInstance {
+    private fun showSurface(
+        playing: Boolean = true,
+        fit: Fit = Fit.Fill,
+        modifier: Modifier = Modifier.fillMaxSize(),
+        resource: Int = R.raw.multitouch,
+        artboardName: String? = null,
+    ): ViewModelInstance {
         lateinit var instance: ViewModelInstance
         composeRule.setContent {
             val resources = rememberTestRiveResources(
-                RiveFileSource.RawRes.from(R.raw.multitouch),
+                RiveFileSource.RawRes.from(resource),
                 riveWorker,
+                artboardName,
             )
             if (resources !is Result.Success) return@setContent
             val (file, artboard, machine) = resources.value
@@ -96,11 +110,11 @@ class MultiTouchComposeTest : RiveAndroidTest() {
             Rive(
                 file = file,
                 playing = playing,
-                modifier = Modifier.fillMaxSize().testTag(surfaceTag.value),
+                modifier = modifier.testTag(surfaceTag.value),
                 artboard = artboard,
                 stateMachine = machine,
                 viewModelInstance = instance,
-                fit = Fit.Fill,
+                fit = fit,
             )
         }
 
@@ -233,6 +247,114 @@ class MultiTouchComposeTest : RiveAndroidTest() {
         }
         node.performTouchInput { for (id in counts.indices) up(id) }
         instance.awaitDownCounts(0, 0, 0, 0, 0)
+    }
+
+    /** Exit alone leaves a scroll constraint active even if the contact never moved. */
+    @Test
+    fun cancelReleasesScrollConstraint() {
+        // A held scroll keeps Compose busy. Advance only on input so cancel can be injected.
+        val instance =
+            showSurface(playing = false, resource = R.raw.pointer_cancel, artboardName = "Scroll")
+        val node = composeRule.onNodeWithTag(RIVE_TAG)
+        node.performTouchInput { down(center) }
+        composeRule.awaitProperty("active", instance::getBooleanFlow, true)
+        node.performTouchInput { cancel() }
+        composeRule.awaitProperty("active", instance::getBooleanFlow, false)
+    }
+
+    /** Sticky event flags distinguish cancellation from a subsequent successful tap. */
+    @Test
+    fun cancelExitsWithoutReleasingOnTargetOrClicking() {
+        val instance = showSurface(resource = R.raw.pointer_cancel, artboardName = "Target")
+        val node = composeRule.onNodeWithTag(RIVE_TAG)
+        node.performTouchInput { down(center) }
+        composeRule.awaitProperty("down", instance::getBooleanFlow, true)
+        node.performTouchInput { cancel() }
+        composeRule.awaitProperty("exit", instance::getBooleanFlow, true)
+        composeRule.awaitProperty("exitX", instance::getNumberFlow, "center") { it in 249f..251f }
+        composeRule.awaitProperty("up", instance::getBooleanFlow, false)
+        composeRule.awaitProperty("click", instance::getBooleanFlow, false)
+
+        node.performTouchInput {
+            down(center)
+            up()
+        }
+        composeRule.awaitProperty("up", instance::getBooleanFlow, true)
+        composeRule.awaitProperty("click", instance::getBooleanFlow, true)
+    }
+
+    /** Contain leaves a strip to the left of the right-aligned square artboard. */
+    @Test
+    fun cancelAccountsForContainAlignment() {
+        val instance = showSurface(
+            fit = Fit.Contain(Alignment.CenterRight),
+            modifier = Modifier.size(180.dp, 120.dp),
+            resource = R.raw.pointer_cancel,
+            artboardName = "Target",
+        )
+        val node = composeRule.onNodeWithTag(RIVE_TAG)
+        node.performTouchInput { down(Offset(width - height / 2f, height / 2f)) }
+        composeRule.awaitProperty("down", instance::getBooleanFlow, true)
+        node.performTouchInput { cancel() }
+        composeRule.awaitProperty("exitX", instance::getNumberFlow, "artboard center") {
+            it in 249f..251f
+        }
+    }
+
+    /** Cover crops the left of the square, so surface center is not artboard center. */
+    @Test
+    fun cancelAccountsForCoverCrop() {
+        val instance = showSurface(
+            fit = Fit.Cover(Alignment.CenterRight),
+            modifier = Modifier.size(120.dp, 180.dp),
+            resource = R.raw.pointer_cancel,
+            artboardName = "Target",
+        )
+        val node = composeRule.onNodeWithTag(RIVE_TAG)
+        node.performTouchInput { down(center) }
+        composeRule.awaitProperty("down", instance::getBooleanFlow, true)
+        node.performTouchInput { cancel() }
+        // The center is two thirds of the way across the 500-unit artboard.
+        composeRule.awaitProperty("exitX", instance::getNumberFlow, "cropped center") {
+            it in 332f..335f
+        }
+    }
+
+    /** Layout uses an explicit scale rather than fitting the authored bounds. */
+    @Test
+    fun cancelAccountsForLayoutScale() {
+        val instance = showSurface(
+            fit = Fit.Layout(scaleFactor = 2f),
+            resource = R.raw.pointer_cancel,
+            artboardName = "Target",
+        )
+        val node = composeRule.onNodeWithTag(RIVE_TAG)
+        node.performTouchInput { down(Offset(200f, 200f)) }
+        composeRule.awaitProperty("down", instance::getBooleanFlow, true)
+        node.performTouchInput { cancel() }
+        composeRule.awaitProperty("exitX", instance::getNumberFlow, "scaled position") {
+            it in 99f..101f
+        }
+    }
+
+    /** Cancelling a drag inside the target must not activate its release listeners. */
+    @Test
+    fun cancelDuringDragExitsWithoutActivatingTarget() {
+        val instance = showSurface(resource = R.raw.pointer_cancel, artboardName = "Target")
+        val node = composeRule.onNodeWithTag(RIVE_TAG)
+        node.performTouchInput {
+            down(center)
+            moveTo(center.copy(x = width * 0.3f))
+        }
+        composeRule.awaitProperty("drag", instance::getBooleanFlow, true)
+        node.performTouchInput { cancel() }
+        composeRule.awaitProperty("exit", instance::getBooleanFlow, true)
+        composeRule.awaitProperty("exitX", instance::getNumberFlow, "drag endpoint") {
+            it in
+                149f..151f
+        }
+        composeRule.awaitProperty("up", instance::getBooleanFlow, false)
+        composeRule.awaitProperty("click", instance::getBooleanFlow, false)
     }
 
     /** A single cancel clears all five held contacts after the surface modifier recomposes. */

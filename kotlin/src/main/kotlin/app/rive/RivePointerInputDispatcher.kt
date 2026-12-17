@@ -4,16 +4,28 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 
+/** Commands forwarded to Rive, including cancellation which has no Compose event type. */
+internal enum class RivePointerCommand { Press, Move, Release, Cancel, Exit }
+
 /**
  * Keeps transitions local to each contact in a multi-pointer Compose event.
  *
- * @param activePointers Last known positions for the state machine's pointers awaiting exit.
+ * @param activePointers Press and hover state retained across recompositions.
  * @param dispatch Sends a pointer event to Rive at its surface position.
  */
 internal class RivePointerInputDispatcher(
-    private val activePointers: MutableMap<Int, Offset> = mutableMapOf(),
-    private val dispatch: (PointerEventType, Int, Offset) -> Unit,
+    private val activePointers: MutableMap<Int, ActivePointer> = mutableMapOf(),
+    private val dispatch: (RivePointerCommand, Int, Offset) -> Unit,
 ) {
+    /**
+     * A pointer tracked for cancellation, including both pressed and hovering pointers.
+     *
+     * @property position The last known position in surface coordinates.
+     * @property dispatchedPress Whether we dispatched a press to Rive for this pointer. Only
+     *     these pointers require cancellation rather than just an exit.
+     */
+    class ActivePointer(var position: Offset, val dispatchedPress: Boolean)
+
     /**
      * Dispatches transitions and movement for one pointer in a Compose event.
      *
@@ -27,33 +39,42 @@ internal class RivePointerInputDispatcher(
         when {
             type == PointerEventType.Exit -> {
                 activePointers.remove(id)
-                dispatch(PointerEventType.Exit, id, position)
+                dispatch(RivePointerCommand.Exit, id, position)
             }
 
             change.pressed && !change.previousPressed -> {
-                activePointers[id] = position
-                dispatch(PointerEventType.Press, id, position)
+                activePointers[id] = ActivePointer(position, dispatchedPress = true)
+                dispatch(RivePointerCommand.Press, id, position)
             }
 
             !change.pressed && change.previousPressed -> {
                 activePointers.remove(id)
                 // Rive expects up and exit when a pointer is released along the Z
                 // axis.
-                dispatch(PointerEventType.Release, id, position)
-                dispatch(PointerEventType.Exit, id, position)
+                dispatch(RivePointerCommand.Release, id, position)
+                dispatch(RivePointerCommand.Exit, id, position)
             }
 
             type == PointerEventType.Move || movedWhilePressed -> {
-                activePointers[id] = position
-                dispatch(PointerEventType.Move, id, position)
+                activePointers.getOrPut(id) {
+                    ActivePointer(position, dispatchedPress = false)
+                }.position = position
+                dispatch(RivePointerCommand.Move, id, position)
             }
         }
     }
 
-    /** Sends one exit per tracked pointer at its last known position. */
+    /** Cancels presses and exits hover-only pointers at their last known positions. */
     fun cancel() {
         val pointers = activePointers.toMap()
         activePointers.clear()
-        pointers.forEach { (id, position) -> dispatch(PointerEventType.Exit, id, position) }
+        pointers.forEach { (id, pointer) ->
+            val command = if (pointer.dispatchedPress) {
+                RivePointerCommand.Cancel
+            } else {
+                RivePointerCommand.Exit
+            }
+            dispatch(command, id, pointer.position)
+        }
     }
 }

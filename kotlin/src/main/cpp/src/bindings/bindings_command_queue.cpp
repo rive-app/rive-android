@@ -3826,6 +3826,39 @@ extern "C"
   }
 
   JNIEXPORT void JNICALL
+  Java_app_rive_core_CommandQueueJNIBridge_cppPointerCancel(
+      JNIEnv* env,
+      jobject,
+      jlong ref,
+      jlong stateMachineHandle,
+      jbyte jFit,
+      jbyte jAlignment,
+      jfloat layoutScale,
+      jfloat surfaceWidth,
+      jfloat surfaceHeight,
+      jint pointerID,
+      jfloat pointerX,
+      jfloat pointerY)
+  {
+    auto commandQueue = reinterpret_cast<rive::CommandQueue*>(ref);
+    rive::CommandQueue::PointerEvent event{
+        .fit = GetFit(static_cast<uint8_t>(jFit)),
+        .alignment = GetAlignment(static_cast<uint8_t>(jAlignment)),
+        .screenBounds = rive::Vec2D(
+            static_cast<float_t>(surfaceWidth),
+            static_cast<float_t>(surfaceHeight)),
+        .position = rive::Vec2D(
+            static_cast<float_t>(pointerX),
+            static_cast<float_t>(pointerY)),
+        .scaleFactor = static_cast<float>(layoutScale)};
+    event.pointerId = static_cast<int>(pointerID);
+
+    commandQueue->pointerCancel(
+        handleFromLong<rive::StateMachineHandle>(stateMachineHandle),
+        event);
+  }
+
+  JNIEXPORT void JNICALL
   Java_app_rive_core_CommandQueueJNIBridge_cppPointerExit(
       JNIEnv* env,
       jobject,

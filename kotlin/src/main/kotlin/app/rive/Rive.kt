@@ -24,7 +24,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -588,7 +587,9 @@ private fun Modifier.rivePointerInput(
     val activeStateMachine = stateMachine ?: return this
     // Compose can replace the filter during a gesture. Its successor still needs the last
     // position of each pointer to send exits if Android cancels the gesture.
-    val activePointers = remember(activeStateMachine) { mutableMapOf<Int, Offset>() }
+    val activePointers = remember(activeStateMachine) {
+        mutableMapOf<Int, RivePointerInputDispatcher.ActivePointer>()
+    }
     val stateMachineHandle = activeStateMachine.stateMachineHandle
     return then(
         object : PointerInputModifier {
@@ -597,10 +598,11 @@ private fun Modifier.rivePointerInput(
                     private val dispatcher =
                         RivePointerInputDispatcher(activePointers) { type, id, position ->
                             val pointerFunction = when (type) {
-                                PointerEventType.Press -> riveWorker::pointerDown
-                                PointerEventType.Release -> riveWorker::pointerUp
-                                PointerEventType.Exit -> riveWorker::pointerExit
-                                else -> riveWorker::pointerMove
+                                RivePointerCommand.Press -> riveWorker::pointerDown
+                                RivePointerCommand.Release -> riveWorker::pointerUp
+                                RivePointerCommand.Exit -> riveWorker::pointerExit
+                                RivePointerCommand.Cancel -> riveWorker::pointerCancel
+                                RivePointerCommand.Move -> riveWorker::pointerMove
                             }
                             pointerFunction(
                                 stateMachineHandle,

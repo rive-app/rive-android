@@ -502,6 +502,19 @@ interface CommandQueueBridge {
         y: Float,
     )
 
+    fun cppPointerCancel(
+        pointer: Long,
+        stateMachineHandle: Long,
+        fit: Byte,
+        alignment: Byte,
+        layoutScale: Float,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        x: Float,
+        y: Float,
+    )
+
     fun cppPointerExit(
         pointer: Long,
         stateMachineHandle: Long,
@@ -1049,6 +1062,19 @@ internal class CommandQueueJNIBridge : CommandQueueBridge {
     )
 
     external override fun cppPointerUp(
+        pointer: Long,
+        stateMachineHandle: Long,
+        fit: Byte,
+        alignment: Byte,
+        layoutScale: Float,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        x: Float,
+        y: Float,
+    )
+
+    external override fun cppPointerCancel(
         pointer: Long,
         stateMachineHandle: Long,
         fit: Byte,
