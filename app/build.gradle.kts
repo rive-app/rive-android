@@ -99,11 +99,11 @@ dependencies {
     implementation(libs.androidx.startup.runtime)
     implementation(libs.google.material)
 
-    debugImplementation(project(path = ":kotlin"))
-    add("benchmarkImplementation", project(path = ":kotlin"))
-    releaseImplementation(project(path = ":kotlin"))
+    debugImplementation(project(path = ":base"))
+    add("benchmarkImplementation", project(path = ":base"))
+    releaseImplementation(project(path = ":base"))
     // Main sources exercise APIs that may not exist in the latest published runtime yet.
-    add("previewImplementation", project(path = ":kotlin"))
+    add("previewImplementation", project(path = ":base"))
 
     debugImplementation(libs.leakcanary)
 }

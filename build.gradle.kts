@@ -19,7 +19,7 @@ spotless {
 val clangFormatVersion = "19.1.7"
 val clangFormatExecutable = providers.environmentVariable("RIVE_CLANG_FORMAT")
     .getOrElse("clang-format")
-val androidNativeSources = fileTree("kotlin/src/main/cpp") {
+val androidNativeSources = fileTree("modules/base/src/main/cpp") {
     include("**/*.c", "**/*.cc", "**/*.cpp", "**/*.h", "**/*.hpp", "**/*.m", "**/*.mm")
     include("**/*.glsl", "**/*.vert", "**/*.frag")
     // Premake writes generated headers and minified shaders under out during native builds.
@@ -84,5 +84,5 @@ tasks.register("formatCheck") {
 
 // Root clean task (gradlew or Android Studio) to clean all subprojects
 tasks.named("clean") {
-    dependsOn(":kotlin:clean")
+    dependsOn(":base:clean")
 }

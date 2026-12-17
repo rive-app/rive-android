@@ -18,7 +18,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "rive-android"
-include(":kotlin")
+include(":base")
+project(":base").projectDir = file("modules/base")
 include(":app")
 include(":compatibilitytest")
 include(":benchmark")

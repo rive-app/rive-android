@@ -100,7 +100,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Generate Dokka HTML
-        run: ./gradlew -Dorg.gradle.welcome=never kotlin:dokkaHtml
+        shell: bash
+        run: |
+          # Backfills check out release tags that predate the move to :base.
+          if [[ -f modules/base/build.gradle.kts ]]; then
+            project=base
+            dir=modules/base
+          else
+            project=kotlin
+            dir=kotlin
+          fi
+          ./gradlew -Dorg.gradle.welcome=never ":${project}:dokkaHtml"
+          echo "DOKKA_DIR=$dir/build/dokka/html" >> "$GITHUB_ENV"
 
       # v5 specifically: it sends session tags on AssumeRoleWithWebIdentity, which
       # the deploy role's trust policy allows (sts:TagSession). v2 would not tag.
@@ -113,7 +124,7 @@ jobs:
       - name: Publish versioned docs to S3
         run: |
           set -euo pipefail
-          aws s3 sync kotlin/build/dokka/html "s3://${S3_BUCKET}/${RUNTIME}/${VERSION}/" --delete
+          aws s3 sync "$DOKKA_DIR" "s3://${S3_BUCKET}/${RUNTIME}/${VERSION}/" --delete
 
       - name: Invalidate versioned docs in CloudFront
         run: |

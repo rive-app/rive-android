@@ -18,15 +18,15 @@ git submodule update --init --recursive
 
 ## Project Layout
 
-### `/kotlin`
+### `/modules/base`
 
-This is the main module of our Android library. Here you can find the [`RiveAnimationView`](https://github.com/rive-app/rive-android/blob/master/kotlin/src/main/java/app/rive/runtime/kotlin/RiveAnimationView.kt) entrypoint in the [`app.rive.runtime.kotlin`](https://github.com/rive-app/rive-android/tree/master/kotlin/src/main/java/app/rive/runtime/kotlin) namespace.
+This is the main module of our Android library. Here you can find the [`RiveAnimationView`](https://github.com/rive-app/rive-android/blob/master/modules/base/src/main/java/app/rive/runtime/kotlin/RiveAnimationView.kt) entrypoint in the [`app.rive.runtime.kotlin`](https://github.com/rive-app/rive-android/tree/master/modules/base/src/main/java/app/rive/runtime/kotlin) namespace.
 
-The underlying [C++ runtime](https://github.com/rive-app/rive-runtime) is mapped to classes in the [`app.rive.runtime.kotlin.core`](https://github.com/rive-app/rive-android/tree/master/kotlin/src/main/java/app/rive/runtime/kotlin/core) namespace. These allow more fine grained control of the Rive file state. `RiveAnimationView` is built on top of this.
+The underlying [C++ runtime](https://github.com/rive-app/rive-runtime) is mapped to classes in the [`app.rive.runtime.kotlin.core`](https://github.com/rive-app/rive-android/tree/master/modules/base/src/main/java/app/rive/runtime/kotlin/core) namespace. These allow more fine grained control of the Rive file state. `RiveAnimationView` is built on top of this.
 
 #### `/cpp` and `/submodules`
 
-This runtime is built on top of our [C++ runtime](https://github.com/rive-app/rive-runtime). This is included as a submodule in [`/submodules`](https://github.com/rive-app/rive-android/tree/master/submodules). The [`/cpp`](https://github.com/rive-app/rive-android/tree/master/kotlin/src/main/cpp) folder contains the C++ side of our Android bindings.
+This runtime is built on top of our [C++ runtime](https://github.com/rive-app/rive-runtime). This is included as a submodule in [`/submodules`](https://github.com/rive-app/rive-android/tree/master/submodules). The [`/cpp`](https://github.com/rive-app/rive-android/tree/master/modules/base/src/main/cpp) folder contains the C++ side of our Android bindings.
 
 ### `/app`
 
@@ -114,7 +114,7 @@ From the project root, run:
 #### Android Studio
 
 - Select the "Project" view (upper-right corner)
-- Right-click on `kotlin/src/androidTest` and select "Run All Tests"
+- Right-click on `modules/base/src/androidTest` and select "Run All Tests"
 
 ### Building `.so` Files
 

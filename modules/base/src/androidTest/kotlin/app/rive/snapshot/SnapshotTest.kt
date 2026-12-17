@@ -32,7 +32,7 @@ import org.junit.runners.Parameterized
  *
  * Snapshots are generated with Dropshots through Gradle with:
  *
- * `./gradlew :kotlin:recordDebugAndroidTestScreenshots \
+ * `./gradlew :base:recordDebugAndroidTestScreenshots \
  * -Pandroid.testInstrumentationRunnerArguments.class=app.rive.snapshot.SnapshotTest`.
  *
  * Screenshots are stored in `androidTest/screenshots/[bitmap|compose]/`.

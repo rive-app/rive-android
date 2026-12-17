@@ -1,17 +1,17 @@
 # Native release verification
 
-`./gradlew :kotlin:verifyReleaseNativeLibraries` builds and inspects the release AAR. All Maven publication tasks depend on this check, including local publication and Vanniktech's Maven Central staging publication. The Kotlin Gradle task uses `llvm-readelf` from the NDK selected by AGP. No separate scripting runtime is required.
+`./gradlew :base:verifyReleaseNativeLibraries` builds and inspects the release AAR. All Maven publication tasks depend on this check, including local publication and Vanniktech's Maven Central staging publication. The Kotlin Gradle task uses `llvm-readelf` from the NDK selected by AGP. No separate scripting runtime is required.
 
 `buildSrc/src/main/kotlin` is Gradle's conventional directory for Kotlin build logic. Gradle compiles it automatically and exposes its classes to the project build scripts. Tests live in `buildSrc/src/test/kotlin`.
 
-The check rejects ELF TLS relocations in the Rive library because Android versions below API 29 cannot load them. It also rejects full symbol tables, DWARF debug sections, and unexpected Rive dynamic exports. It also requires the JNI exports, build IDs, runtime unwind information, and one Rive and libc++ library per requested ABI. The export policy matches `kotlin/src/main/cpp/rive-android.map.txt` and must be updated deliberately if the library gains a new public native interface.
+The check rejects ELF TLS relocations in the Rive library because Android versions below API 29 cannot load them. It also rejects full symbol tables, DWARF debug sections, and unexpected Rive dynamic exports. It also requires the JNI exports, build IDs, runtime unwind information, and one Rive and libc++ library per requested ABI. The export policy matches `modules/base/src/main/cpp/rive-android.map.txt` and must be updated deliberately if the library gains a new public native interface.
 
 AGP can warn and package an unstripped library when stripping fails. Checking the finished AAR makes that a publication failure. Keep the linker version script as well: stripping alone does not remove exported core symbols.
 
 For ARM64 local iterations:
 
 ```sh
-./gradlew :kotlin:verifyReleaseNativeLibraries -PabiFilters=arm64-v8a
+./gradlew :base:verifyReleaseNativeLibraries -PabiFilters=arm64-v8a
 ```
 
 Omit `abiFilters` for release verification of all four supported ABIs.
@@ -27,10 +27,10 @@ The root `spotlessApply` and `spotlessCheck` tasks also cover these Kotlin sourc
 ## Release symbols ZIP
 
 ```sh
-./gradlew :kotlin:nativeSymbolsZip -PabiFilters=arm64-v8a
+./gradlew :base:nativeSymbolsZip -PabiFilters=arm64-v8a
 ```
 
-Omit `abiFilters` to generate the complete release artifact. The ZIP is written to `kotlin/build/outputs/native-symbols/rive-android-<version>-native-symbols.zip`. It contains `<abi>/librive-android.so.debug`, `<abi>/libc++_shared.so.debug`, and `manifest.json`, which records the SDK and NDK versions and each library's build ID and available debug information.
+Omit `abiFilters` to generate the complete release artifact. The ZIP is written to `modules/base/build/outputs/native-symbols/rive-android-<version>-native-symbols.zip`. It contains `<abi>/librive-android.so.debug`, `<abi>/libc++_shared.so.debug`, and `manifest.json`, which records the SDK and NDK versions and each library's build ID and available debug information.
 
 The Android Premake entry point enables release debug information for the core, renderer, and static dependencies without changing optimization or LTO. CMake also retains debug information for the JNI library. Both builds remap the checkout root to `.` in source paths so published Rive debug information uses repository-relative paths. `extractReleaseNativeSymbols` reads AGP's `MERGED_NATIVE_LIBS` output and runs the selected NDK's `llvm-objcopy --only-keep-debug`. It never modifies these inputs. AGP independently strips the libraries packaged in the AAR.
 

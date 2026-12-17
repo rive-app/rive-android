@@ -73,6 +73,7 @@ android {
                 arguments +=
                     listOf(
                         "-DCMAKE_VERBOSE_MAKEFILE=1",
+                        "-DRIVE_ANDROID_ROOT=${rootProject.projectDir.absolutePath}",
                         "-DANDROID_ALLOW_UNDEFINED_SYMBOLS=ON",
                         "-DANDROID_CPP_FEATURES=no-exceptions no-rtti",
                         "-DANDROID_STL=c++_shared",

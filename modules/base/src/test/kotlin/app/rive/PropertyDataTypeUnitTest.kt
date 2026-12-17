@@ -11,7 +11,7 @@ private val SENTINEL_CPP_VALUES = setOf(99, 100)
 
 private const val HEADER_SUFFIX = "include/rive/data_bind/data_values/data_type.hpp"
 
-/** Mirrors the runtime location branch in `kotlin/src/main/cpp/CMakeLists.txt`. */
+/** Mirrors the runtime location branch in `modules/base/src/main/cpp/CMakeLists.txt`. */
 private val RUNTIME_ROOTS = listOf("packages/runtime", "submodules/rive-runtime")
 
 /** Gradle's working directory for unit tests is not contractual, so search for the header. */

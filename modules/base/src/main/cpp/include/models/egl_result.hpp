@@ -22,9 +22,7 @@ EGLint consume_egl_error_or_default(EGLint fallback, const char* logTag);
  * worker and thread-state layer are directly coupled to EGL.
  *
  * The Compose/new Android runtime uses the backend-agnostic
- * `RenderContextResult` in
- * [models/render_context_result.hpp](/Users/erikuggeldahl/rive/packages/runtime_android/kotlin/src/main/cpp/include/models/render_context_result.hpp)
- * instead.
+ * `RenderContextResult` in render_context_result.hpp instead.
  */
 struct EGLResult
 {

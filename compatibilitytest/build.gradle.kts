@@ -45,5 +45,5 @@ dependencies {
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.core.ktx)
     implementation(libs.google.material)
-    implementation(project(path = ":kotlin"))
+    implementation(project(path = ":base"))
 }

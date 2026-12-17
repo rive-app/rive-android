@@ -8,4 +8,4 @@ runs:
   steps:
     - name: Build Android
       shell: bash
-      run: ./gradlew kotlin:assembleRelease
+      run: ./gradlew base:assembleRelease

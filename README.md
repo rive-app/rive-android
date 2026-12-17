@@ -91,9 +91,9 @@ The build system begins with Gradle, but also includes CMake and Premake at lowe
 
 To build the Rive Android library from the Gradle CLI, use the following:
 
-`./gradlew :kotlin:assembleRelease`
+`./gradlew :base:assembleRelease`
 
-This will produce `kotlin/build/outputs/aar/kotlin-release.aar`, which is equivalent to the Android Archive (AAR) file published on Maven.
+This will produce `modules/base/build/outputs/aar/base-release.aar`, which is equivalent to the Android Archive (AAR) file published on Maven.
 
 ### Build Options
 
@@ -103,17 +103,17 @@ For advanced use cases, you may want to consider building from source for varian
 
 You may want to produce an AAR with only particular application binary interfaces (ABIs) included. By default we produce for all four common variants: `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`. To choose one, use the following:
 
-`./gradlew :kotlin:assembleRelease -PabiFilters=arm64-v8a`
+`./gradlew :base:assembleRelease -PabiFilters=arm64-v8a`
 
 You can also build for multiple with a comma separated list:
 
-`./gradlew :kotlin:assembleRelease -PabiFilters="arm64-v8a,armeabi-v7a"`
+`./gradlew :base:assembleRelease -PabiFilters="arm64-v8a,armeabi-v7a"`
 
 #### No Audio Engine
 
 Rive Android includes an audio engine by default by linking miniaudio. This allows for playback of audio assets from Rive files. If you do not need this functionality and your goal is to minimize binary size, you can exclude it and save 600kb with the following:
 
-`./gradlew :kotlin:assembleRelease -PnoAudio`
+`./gradlew :base:assembleRelease -PnoAudio`
 
 ## Examples
 

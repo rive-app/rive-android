@@ -54,4 +54,4 @@ jobs:
           sudo mv premake5 /usr/local/bin
 
       - name: Build Android
-        run: ./gradlew kotlin:assembleRelease
+        run: ./gradlew base:assembleRelease

@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.18.1)
 
 project(rive-android VERSION 1.0.0 LANGUAGES CXX)
 
-# Compile detail will be in rive-android/kotlin/.cxx/Debug/<hash>/<ABI>/compile_commands.json
-#   e.g: kotlin/.cxx/Debug/4o1b5h48/arm64-v8a/compile_commands.json
+# Compile detail will be in rive-android/modules/base/.cxx/Debug/<hash>/<ABI>/compile_commands.json
+#   e.g: modules/base/.cxx/Debug/4o1b5h48/arm64-v8a/compile_commands.json
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE INTERNAL "")
 set(CMAKE_VERBOSE_MAKEFILE ON)
 
@@ -53,15 +53,17 @@ target_compile_definitions(rive-android PRIVATE
         YOGA_EXPORT=
         $<$<CONFIG:Debug>:DEBUG>)
 
+# Gradle supplies the Android project root. Also support standalone CMake invocations.
+if (NOT DEFINED RIVE_ANDROID_ROOT)
+    get_filename_component(RIVE_ANDROID_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../.." ABSOLUTE)
+endif ()
 # Configure for monorepo vs. rive-android repo
-if (EXISTS "${PROJECT_SOURCE_DIR}/../../../../submodules/rive-runtime")
-    set(PACKAGES_DIR "${PROJECT_SOURCE_DIR}/../../../../")
-    set(RIVE_RUNTIME_DIR "${PACKAGES_DIR}/submodules/rive-runtime")
-    set(RIVE_SOURCE_ROOT "${PACKAGES_DIR}")
+if (EXISTS "${RIVE_ANDROID_ROOT}/submodules/rive-runtime")
+    set(RIVE_RUNTIME_DIR "${RIVE_ANDROID_ROOT}/submodules/rive-runtime")
+    set(RIVE_SOURCE_ROOT "${RIVE_ANDROID_ROOT}")
 else ()
-    set(PACKAGES_DIR "${PROJECT_SOURCE_DIR}/../../../../..")
-    set(RIVE_RUNTIME_DIR "${PACKAGES_DIR}/runtime")
-    set(RIVE_SOURCE_ROOT "${PACKAGES_DIR}/..")
+    set(RIVE_RUNTIME_DIR "${RIVE_ANDROID_ROOT}/../runtime")
+    set(RIVE_SOURCE_ROOT "${RIVE_ANDROID_ROOT}/../..")
 endif ()
 get_filename_component(RIVE_SOURCE_ROOT "${RIVE_SOURCE_ROOT}" REALPATH)
 # Use repository-relative source paths in published debug information and __FILE__.
