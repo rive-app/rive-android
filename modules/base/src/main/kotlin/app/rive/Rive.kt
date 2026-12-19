@@ -2,7 +2,10 @@ package app.rive
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.view.TextureView
+import android.view.View
+import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,15 +27,21 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputFilter
 import androidx.compose.ui.input.pointer.PointerInputModifier
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -484,6 +493,12 @@ private class RiveSurfaceState {
 
     /** The direction focus is entering the surface in, consumed when the surface gains focus. */
     var entryDirection: FocusDirection? = null
+
+    /** Whether the state machine wants a pointer locked, which makes the lock's focus target. */
+    var pointerLockWanted by mutableStateOf(false)
+
+    /** Gives the surface focus for a lock, so the captured mouse reaches this view. */
+    val pointerLockFocusRequester = FocusRequester()
 }
 
 /**
@@ -571,6 +586,7 @@ private fun Modifier.riveFocus(
  * @param surfaceWidth The current surface width in pixels.
  * @param surfaceHeight The current surface height in pixels.
  * @param pointerInputMode The pointer dispatch and consumption behavior.
+ * @param pointerLock Told which pointer is a mouse, the only kind it can lock, or null.
  * @param requestPausedFrame Requests a zero-delta frame after external input while paused.
  * @return This modifier with Rive pointer input appended when [stateMachine] is available.
  */
@@ -582,6 +598,7 @@ private fun Modifier.rivePointerInput(
     surfaceWidth: Int,
     surfaceHeight: Int,
     pointerInputMode: RivePointerInputMode,
+    pointerLock: RivePointerLock?,
     requestPausedFrame: () -> Unit,
 ): Modifier {
     val activeStateMachine = stateMachine ?: return this
@@ -637,6 +654,12 @@ private fun Modifier.rivePointerInput(
                             }
 
                             pointerEvent.changes.forEach { change ->
+                                if (pointerLock != null && change.type == PointerType.Mouse) {
+                                    if (change.pressed && !change.previousPressed) {
+                                        pointerLock.mousePointer = change.id.value.toInt()
+                                    }
+                                    pointerLock.mouseDown = change.pressed
+                                }
                                 dispatcher.onChange(pointerEvent.type, change)
                                 if (pointerInputMode == Consume) {
                                     change.consume()
@@ -647,6 +670,9 @@ private fun Modifier.rivePointerInput(
                     }
 
                     override fun onCancel() {
+                        // Android cancels the mouse's gesture as it captures the pointer, and
+                        // an exit would end the drag that goes on locked.
+                        pointerLock?.pointer?.let(activePointers::remove)
                         if (activePointers.isEmpty()) return
                         try {
                             riveWorker.checkOpen()
@@ -665,6 +691,158 @@ private fun Modifier.rivePointerInput(
                 }
         }
     )
+}
+
+/**
+ * Hosts a state machine's pointer lock on Android pointer capture.
+ *
+ * Android hands a captured mouse to the focused view alone, so the surface takes focus for a lock;
+ * [rivePointerLockFocus] is where it lands.
+ *
+ * @return The lock, or null while there is no state machine to ask for one.
+ */
+@RequiresApi(Build.VERSION_CODES.O)
+@Composable
+private fun rememberRivePointerLock(
+    riveWorker: RiveWorker,
+    stateMachine: StateMachine?,
+    fit: Fit,
+    surfaceState: RiveSurfaceState,
+    playing: Boolean,
+    requestPausedFrame: () -> Unit,
+): RivePointerLock? {
+    stateMachine ?: return null
+    val host = LocalView.current
+    val currentFit by rememberUpdatedState(fit)
+    val currentRequestPausedFrame by rememberUpdatedState(requestPausedFrame)
+    val handle = stateMachine.stateMachineHandle
+    val lock = remember(riveWorker, stateMachine, host) {
+        // A release can reach a state machine that teardown already closed.
+        fun send(command: () -> Unit) {
+            try {
+                stateMachine.unsettle()
+                command()
+            } catch (_: RiveResourceClosedException) {
+                return
+            }
+            currentRequestPausedFrame()
+        }
+
+        lateinit var lock: RivePointerLock
+        lock = RivePointerLock(
+            capture = { on ->
+                RiveLog.d(GENERAL_TAG) { "Pointer capture ${if (on) "requested" else "released"}" }
+                if (!on) {
+                    host.releasePointerCapture()
+                    host.setOnCapturedPointerListener(null)
+                    true
+                } else if (!host.hasWindowFocus()) {
+                    // Android gives no capture, and no answer, to a window without focus.
+                    false
+                } else {
+                    // Focus on the Rive content already sends its keys past the Escape handler.
+                    if (!surfaceState.focused) {
+                        surfaceState.pointerLockFocusRequester.requestFocus()
+                    }
+                    // The host has one listener, so it is ours only while we hold the capture.
+                    host.setOnCapturedPointerListener { _, event ->
+                        lock.captured(event)
+                        true
+                    }
+                    host.requestPointerCapture()
+                    true
+                }
+            },
+            answer = { locked -> send { riveWorker.pointerLockChanged(handle, locked) } },
+            move = { id, x, y ->
+                send {
+                    riveWorker.pointerMoveRelative(
+                        handle,
+                        currentFit,
+                        surfaceState.width.toFloat(),
+                        surfaceState.height.toFloat(),
+                        id,
+                        x,
+                        y,
+                    )
+                }
+            },
+            press = { id, down ->
+                val pointerFunction = if (down) riveWorker::pointerDown else riveWorker::pointerUp
+                send {
+                    // A locked pointer stays where the lock froze it, so the position is unread.
+                    pointerFunction(
+                        handle,
+                        currentFit,
+                        surfaceState.width.toFloat(),
+                        surfaceState.height.toFloat(),
+                        id,
+                        0f,
+                        0f,
+                    )
+                }
+            },
+        )
+        lock
+    }
+
+    // Only the texture view hears the capture come and go, so without one there is no lock.
+    val textureView = surfaceState.textureView
+    DisposableEffect(lock, textureView) {
+        fun canLock(value: Boolean) {
+            try {
+                stateMachine.checkOpen()
+                riveWorker.canLockPointer(handle, value)
+            } catch (_: RiveResourceClosedException) {
+            }
+        }
+        canLock(textureView != null)
+        textureView?.onPointerCaptureChanged = lock::captureChanged
+        // A view that left its window can no longer give the capture back.
+        val detach = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) = lock.release()
+        }
+        host.addOnAttachStateChangeListener(detach)
+        onDispose {
+            host.removeOnAttachStateChangeListener(detach)
+            lock.release()
+            textureView?.onPointerCaptureChanged = null
+            // A state machine that outlives this host must stop asking for a lock.
+            canLock(false)
+        }
+    }
+
+    val wanted by stateMachine.pointerLockWanted.collectAsState()
+    LaunchedEffect(lock, wanted, playing) {
+        surfaceState.pointerLockWanted = wanted != null
+        if (playing || wanted == null) lock.wanted(wanted) else lock.refuse()
+    }
+    return lock
+}
+
+/** Lets Escape give a locked pointer back, whichever part of the surface holds focus. */
+private fun Modifier.rivePointerLockEscape(lock: RivePointerLock?): Modifier {
+    lock ?: return this
+    return onPreviewKeyEvent { event ->
+        if (lock.pointer == null || event.key != Key.Escape) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown) {
+            lock.release()
+        }
+        true
+    }
+}
+
+/** A focus target that exists only while a lock is wanted, so it adds no stop for the keyboard. */
+private fun Modifier.rivePointerLockFocus(
+    lock: RivePointerLock?,
+    surfaceState: RiveSurfaceState,
+): Modifier {
+    lock ?: return this
+    return this
+        .focusProperties { canFocus = surfaceState.pointerLockWanted }
+        .focusRequester(surfaceState.pointerLockFocusRequester)
+        .focusTarget()
 }
 
 /**
@@ -777,7 +955,21 @@ private fun RiveSurfaceHost(
         }
     }
 
+    val pointerLock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        rememberRivePointerLock(
+            riveWorker = riveWorker,
+            stateMachine = stateMachine,
+            fit = fit,
+            surfaceState = surfaceState,
+            playing = playing,
+            requestPausedFrame = requestPausedFrame,
+        )
+    } else {
+        null
+    }
+
     val surfaceModifier = modifier
+        .rivePointerLockEscape(pointerLock)
         .riveFocus(session = focusSession, enabled = focusAttached, surfaceState = surfaceState)
         .rivePointerInput(
             riveWorker = riveWorker,
@@ -786,8 +978,10 @@ private fun RiveSurfaceHost(
             surfaceWidth = surfaceWidth,
             surfaceHeight = surfaceHeight,
             pointerInputMode = pointerInputMode,
+            pointerLock = pointerLock,
             requestPausedFrame = requestPausedFrame,
         )
+        .rivePointerLockFocus(pointerLock, surfaceState)
 
     // Layout provides a standard Compose pointer-input parent for the pass-through AndroidView.
     Layout(

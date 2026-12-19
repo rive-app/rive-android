@@ -1210,15 +1210,7 @@ class RiveFileController internal constructor(
                 return@synchronized
             }
             traceSection("Rive/PointerInput") {
-                // / TODO: once we start composing artboards we may need x,y offsets here...
-                val artboardEventLocation = Helpers.convertToArtboardSpace(
-                    touchBounds = targetBounds,
-                    touchLocation = PointF(x, y),
-                    fit = fit,
-                    alignment = alignment,
-                    artboardBounds = activeArtboard?.bounds ?: RectF(),
-                    scaleFactor = layoutScaleFactorActive
-                )
+                val artboardEventLocation = artboardSpace(x, y)
                 stateMachines.forEach { stateMachine ->
 
                     val shouldAdvance = when (eventType) {
@@ -1263,6 +1255,59 @@ class RiveFileController internal constructor(
                     }
                 }
             }
+        }
+    }
+
+    // TODO: once we start composing artboards we may need x,y offsets here...
+    private fun artboardSpace(x: Float, y: Float): PointF = Helpers.convertToArtboardSpace(
+        touchBounds = targetBounds,
+        touchLocation = PointF(x, y),
+        fit = fit,
+        alignment = alignment,
+        artboardBounds = activeArtboard?.bounds ?: RectF(),
+        scaleFactor = layoutScaleFactorActive
+    )
+
+    /** Runs [action] on each state machine that wants a pointer locked, then keeps it playing. */
+    private fun withPointerLockWanted(action: (StateMachineInstance) -> Unit) {
+        val activeFile = file ?: return
+        synchronized(activeFile.fileLock) {
+            if (file !== activeFile) {
+                return@synchronized
+            }
+            stateMachines.filter { it.pointerLockWanted != null }.forEach { stateMachine ->
+                action(stateMachine)
+                play(stateMachine, settleStateMachineState = false)
+            }
+        }
+    }
+
+    /** Says whether the view can lock the pointer that is about to press. */
+    internal fun canLockPointer(value: Boolean) {
+        val activeFile = file ?: return
+        synchronized(activeFile.fileLock) {
+            stateMachines.forEach { it.canLockPointer(value) }
+        }
+    }
+
+    /** The pointer a state machine wants locked, or null. */
+    internal fun pointerLockWanted(): Int? {
+        val activeFile = file ?: return null
+        return synchronized(activeFile.fileLock) {
+            stateMachines.firstNotNullOfOrNull { it.pointerLockWanted }
+        }
+    }
+
+    /** Answers the wanted lock, or says the view lost it. */
+    internal fun pointerLockChanged(locked: Boolean) =
+        withPointerLockWanted { it.pointerLockChanged(locked) }
+
+    /** Moves the locked pointer by a distance in view pixels. */
+    internal fun pointerMoveRelative(pointerID: Int, x: Float, y: Float) {
+        withPointerLockWanted {
+            val origin = artboardSpace(0f, 0f)
+            val moved = artboardSpace(x, y)
+            it.pointerMoveRelative(pointerID, moved.x - origin.x, moved.y - origin.y)
         }
     }
 

@@ -109,6 +109,14 @@ internal class RiveTextureView(context: Context) : TextureView(context) {
     override fun dispatchHoverEvent(event: MotionEvent): Boolean =
         dispatchSemanticHoverEvent(event) || super.dispatchHoverEvent(event)
 
+    /** Hears the window gain or lose pointer capture, which Android tells every view. */
+    var onPointerCaptureChanged: ((Boolean) -> Unit)? = null
+
+    override fun onPointerCaptureChange(hasCapture: Boolean) {
+        super.onPointerCaptureChange(hasCapture)
+        onPointerCaptureChanged?.invoke(hasCapture)
+    }
+
     /** Reinstalls configured virtual semantics when this host enters a view hierarchy again. */
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

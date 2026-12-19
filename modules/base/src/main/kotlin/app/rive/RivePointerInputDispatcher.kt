@@ -3,6 +3,7 @@ package app.rive
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 
 /** Commands forwarded to Rive, including cancellation which has no Compose event type. */
 internal enum class RivePointerCommand { Press, Move, Release, Cancel, Exit }
@@ -48,11 +49,16 @@ internal class RivePointerInputDispatcher(
             }
 
             !change.pressed && change.previousPressed -> {
-                activePointers.remove(id)
-                // Rive expects up and exit when a pointer is released along the Z
-                // axis.
                 dispatch(RivePointerCommand.Release, id, position)
-                dispatch(RivePointerCommand.Exit, id, position)
+                if (change.type == PointerType.Mouse) {
+                    // A mouse goes on hovering, and an exit would end its lock.
+                    activePointers[id] = ActivePointer(position, dispatchedPress = false)
+                } else {
+                    activePointers.remove(id)
+                    // Rive expects up and exit when a pointer is released along the Z
+                    // axis.
+                    dispatch(RivePointerCommand.Exit, id, position)
+                }
             }
 
             type == PointerEventType.Move || movedWhilePressed -> {

@@ -518,6 +518,8 @@ class CommandQueue internal constructor(
         cancelPendingContinuations()
         stateMachineSettlingStore.clear()
         focusStateStore.clear()
+        pointerLockWishes.values.forEach { it.value = null }
+        pointerLockWishes.clear()
         // Final release may occur from any thread. Serialize semantic-tree cleanup with
         // main-thread diff application and access without blocking asynchronous worker shutdown.
         val mainDispatcher = Dispatchers.Main.immediate
@@ -773,6 +775,9 @@ class CommandQueue internal constructor(
     private val focusStateStore = FocusStateStore {
         nextRequestID.getAndIncrement()
     }
+
+    /** The pointer each observed state machine wants locked, as [pollMessages] last heard. */
+    private val pointerLockWishes = ConcurrentHashMap<StateMachineHandle, MutableStateFlow<Int?>>()
 
     /** Held while a focus-changing command is submitted and recorded; see [submitFocusCommand]. */
     private val focusCommandLock = Any()
@@ -2011,6 +2016,7 @@ class CommandQueue internal constructor(
         }
         stateMachineSettlingStore.unregister(stateMachineHandle)
         focusStateStore.unregister(stateMachineHandle)
+        pointerLockWishes.remove(stateMachineHandle)?.value = null
     }
 
     /**
@@ -4281,6 +4287,69 @@ class CommandQueue internal constructor(
         pointerX,
         pointerY
     )
+
+    /**
+     * Says whether the host can lock the pointer. Until it can, every ask is refused.
+     *
+     * @throws RiveResourceClosedException If this command queue has been disposed.
+     */
+    @Throws(RiveResourceClosedException::class)
+    internal fun canLockPointer(stateMachineHandle: StateMachineHandle, value: Boolean) =
+        bridge.cppCanLockPointer(requireNativePointer(), stateMachineHandle.handle, value)
+
+    /**
+     * Answers a lock [pointerLockWanted] asked for, or says the platform took the lock away.
+     *
+     * @throws RiveResourceClosedException If this command queue has been disposed.
+     */
+    @Throws(RiveResourceClosedException::class)
+    internal fun pointerLockChanged(stateMachineHandle: StateMachineHandle, locked: Boolean) =
+        bridge.cppPointerLockChanged(requireNativePointer(), stateMachineHandle.handle, locked)
+
+    /**
+     * Moves a locked pointer by a distance in surface space.
+     *
+     * @throws RiveResourceClosedException If this command queue has been disposed.
+     */
+    @Throws(RiveResourceClosedException::class)
+    internal fun pointerMoveRelative(
+        stateMachineHandle: StateMachineHandle,
+        fit: Fit,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        movementX: Float,
+        movementY: Float,
+    ) = bridge.cppPointerMoveRelative(
+        requireNativePointer(),
+        stateMachineHandle.handle,
+        fit.nativeMapping,
+        fit.alignment.nativeMapping,
+        fit.scaleFactor,
+        surfaceWidth,
+        surfaceHeight,
+        pointerID,
+        movementX,
+        movementY
+    )
+
+    /**
+     * The pointer a state machine wants locked, or null. Asks arrive only after
+     * [canLockPointer], and deleting the state machine leaves it at null.
+     */
+    internal fun pointerLockWanted(stateMachineHandle: StateMachineHandle): StateFlow<Int?> =
+        pointerLockWishes.getOrPut(stateMachineHandle) { MutableStateFlow(null) }
+
+    @Keep // Called from JNI
+    @Suppress("Unused")
+    @JvmName("onPointerLockWanted")
+    internal fun onPointerLockWanted(
+        stateMachineHandle: StateMachineHandle,
+        wanted: Boolean,
+        pointerID: Int,
+    ) {
+        pointerLockWishes[stateMachineHandle]?.value = pointerID.takeIf { wanted }
+    }
 
     /**
      * Resizes an artboard to match the dimensions of the given surface.

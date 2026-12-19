@@ -493,6 +493,19 @@ public:
         longFromHandle(smHandle));
   }
 
+  void onPointerLockWanted(
+      const rive::StateMachineHandle smHandle,
+      bool wanted,
+      int pointerId) override
+  {
+    m_queue.call(
+        "onPointerLockWanted",
+        "(JZI)V",
+        longFromHandle(smHandle),
+        static_cast<jboolean>(wanted),
+        static_cast<jint>(pointerId));
+  }
+
   void onSemanticsDiffReceived(
       const rive::StateMachineHandle smHandle,
       uint64_t,
@@ -3887,6 +3900,67 @@ extern "C"
     event.pointerId = static_cast<int>(pointerID);
 
     commandQueue->pointerExit(
+        handleFromLong<rive::StateMachineHandle>(stateMachineHandle),
+        event);
+  }
+
+  JNIEXPORT void JNICALL
+  Java_app_rive_core_CommandQueueJNIBridge_cppCanLockPointer(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jlong stateMachineHandle,
+      jboolean value)
+  {
+    auto commandQueue = reinterpret_cast<rive::CommandQueue*>(ref);
+    commandQueue->canLockPointer(
+        handleFromLong<rive::StateMachineHandle>(stateMachineHandle),
+        value == JNI_TRUE);
+  }
+
+  JNIEXPORT void JNICALL
+  Java_app_rive_core_CommandQueueJNIBridge_cppPointerLockChanged(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jlong stateMachineHandle,
+      jboolean locked)
+  {
+    auto commandQueue = reinterpret_cast<rive::CommandQueue*>(ref);
+    commandQueue->pointerLockChanged(
+        handleFromLong<rive::StateMachineHandle>(stateMachineHandle),
+        locked == JNI_TRUE);
+  }
+
+  JNIEXPORT void JNICALL
+  Java_app_rive_core_CommandQueueJNIBridge_cppPointerMoveRelative(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jlong stateMachineHandle,
+      jbyte jFit,
+      jbyte jAlignment,
+      jfloat layoutScale,
+      jfloat surfaceWidth,
+      jfloat surfaceHeight,
+      jint pointerID,
+      jfloat movementX,
+      jfloat movementY)
+  {
+    auto commandQueue = reinterpret_cast<rive::CommandQueue*>(ref);
+    rive::CommandQueue::PointerEvent event{
+        .fit = GetFit(static_cast<uint8_t>(jFit)),
+        .alignment = GetAlignment(static_cast<uint8_t>(jAlignment)),
+        .screenBounds = rive::Vec2D(
+            static_cast<float_t>(surfaceWidth),
+            static_cast<float_t>(surfaceHeight)),
+        .scaleFactor = static_cast<float>(layoutScale)};
+    event.pointerId = static_cast<int>(pointerID);
+    event.movement = rive::Vec2D(
+        static_cast<float_t>(movementX),
+        static_cast<float_t>(movementY));
+
+    commandQueue->pointerMoveRelative(
         handleFromLong<rive::StateMachineHandle>(stateMachineHandle),
         event);
   }

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 
@@ -12,6 +13,7 @@ private fun change(
     pressed: Boolean,
     previousPressed: Boolean,
     position: Offset = Offset(id.toFloat(), 20f),
+    type: PointerType = PointerType.Touch,
 ) = PointerInputChange(
     id = PointerId(id),
     uptimeMillis = 20,
@@ -21,6 +23,7 @@ private fun change(
     previousPosition = Offset(id.toFloat(), 10f),
     previousPressed = previousPressed,
     isInitiallyConsumed = false,
+    type = type,
 )
 
 class RivePointerInputDispatcherTest : FunSpec({
@@ -41,6 +44,25 @@ class RivePointerInputDispatcherTest : FunSpec({
             RivePointerCommand.Release to 2,
             RivePointerCommand.Exit to 2,
             RivePointerCommand.Move to 1,
+        )
+    }
+
+    test("a released mouse goes on hovering") {
+        val events = mutableListOf<Pair<RivePointerCommand, Int>>()
+        val dispatcher = RivePointerInputDispatcher { type, id, _ -> events += type to id }
+        dispatcher.onChange(
+            PointerEventType.Press,
+            change(1, true, false, type = PointerType.Mouse)
+        )
+        dispatcher.onChange(
+            PointerEventType.Release,
+            change(1, false, true, type = PointerType.Mouse)
+        )
+        dispatcher.cancel()
+        events shouldBe listOf(
+            RivePointerCommand.Press to 1,
+            RivePointerCommand.Release to 1,
+            RivePointerCommand.Exit to 1,
         )
     }
 

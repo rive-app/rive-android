@@ -190,6 +190,60 @@ extern "C"
   }
 
   JNIEXPORT void JNICALL
+  Java_app_rive_runtime_kotlin_core_StateMachineInstance_cppCanLockPointer(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jboolean value)
+  {
+    auto stateMachineInstance = reinterpret_cast<rive::StateMachineInstance*>(
+        ref);
+    stateMachineInstance->canLockPointer(value == JNI_TRUE);
+  }
+
+  // Returns -1 when no pointer is wanted.
+  JNIEXPORT jint JNICALL
+  Java_app_rive_runtime_kotlin_core_StateMachineInstance_cppPointerLockWanted(
+      JNIEnv*,
+      jobject,
+      jlong ref)
+  {
+    auto stateMachineInstance = reinterpret_cast<rive::StateMachineInstance*>(
+        ref);
+    auto state = stateMachineInstance->pointerLockState();
+    return state.wanted ? state.pointerId : -1;
+  }
+
+  JNIEXPORT void JNICALL
+  Java_app_rive_runtime_kotlin_core_StateMachineInstance_cppPointerLockChanged(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jboolean locked)
+  {
+    auto stateMachineInstance = reinterpret_cast<rive::StateMachineInstance*>(
+        ref);
+    stateMachineInstance->pointerLockChanged(locked == JNI_TRUE);
+  }
+
+  JNIEXPORT void JNICALL
+  Java_app_rive_runtime_kotlin_core_StateMachineInstance_cppPointerMoveRelative(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jint pointerID,
+      jfloat x,
+      jfloat y)
+  {
+    auto stateMachineInstance = reinterpret_cast<rive::StateMachineInstance*>(
+        ref);
+    stateMachineInstance->pointerMoveRelative(
+        rive::Vec2D(x, y),
+        0.0f,
+        pointerID);
+  }
+
+  JNIEXPORT void JNICALL
   Java_app_rive_runtime_kotlin_core_StateMachineInstance_cppSetViewModelInstance(
       JNIEnv*,
       jobject,

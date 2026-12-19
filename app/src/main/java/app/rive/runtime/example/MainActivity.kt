@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
         Pair(R.id.go_semantics_harness, SemanticsHarnessActivity::class.java),
         Pair(R.id.go_compose_touch_pass_through, ComposeTouchPassThroughActivity::class.java),
         Pair(R.id.go_compose_scrolling, ComposeScrollActivity::class.java),
+        Pair(R.id.go_compose_pointer_lock, ComposePointerLockActivity::class.java),
+        Pair(R.id.go_pointer_lock, PointerLockActivity::class.java),
         Pair(R.id.go_simple, SimpleActivity::class.java),
         Pair(R.id.go_events, EventsActivity::class.java),
         Pair(R.id.go_interactive_samples, InteractiveSamplesActivity::class.java),

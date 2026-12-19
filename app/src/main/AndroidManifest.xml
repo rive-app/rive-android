@@ -45,6 +45,12 @@
             android:name=".ComposeLayoutActivity"
             android:exported="true" />
         <activity
+            android:name=".ComposePointerLockActivity"
+            android:exported="true" />
+        <activity
+            android:name=".PointerLockActivity"
+            android:exported="true" />
+        <activity
             android:name=".ComposeAudioActivity"
             android:exported="true" />
         <activity

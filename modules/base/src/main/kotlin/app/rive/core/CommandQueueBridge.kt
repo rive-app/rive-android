@@ -528,6 +528,23 @@ interface CommandQueueBridge {
         y: Float,
     )
 
+    fun cppCanLockPointer(pointer: Long, stateMachineHandle: Long, value: Boolean)
+
+    fun cppPointerLockChanged(pointer: Long, stateMachineHandle: Long, locked: Boolean)
+
+    fun cppPointerMoveRelative(
+        pointer: Long,
+        stateMachineHandle: Long,
+        fit: Byte,
+        alignment: Byte,
+        layoutScale: Float,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        movementX: Float,
+        movementY: Float,
+    )
+
     fun cppResizeArtboard(
         pointer: Long,
         artboardHandle: Long,
@@ -1098,6 +1115,27 @@ internal class CommandQueueJNIBridge : CommandQueueBridge {
         pointerID: Int,
         x: Float,
         y: Float,
+    )
+
+    external override fun cppCanLockPointer(pointer: Long, stateMachineHandle: Long, value: Boolean)
+
+    external override fun cppPointerLockChanged(
+        pointer: Long,
+        stateMachineHandle: Long,
+        locked: Boolean,
+    )
+
+    external override fun cppPointerMoveRelative(
+        pointer: Long,
+        stateMachineHandle: Long,
+        fit: Byte,
+        alignment: Byte,
+        layoutScale: Float,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        movementX: Float,
+        movementY: Float,
     )
 
     external override fun cppResizeArtboard(

@@ -178,6 +178,11 @@ class StateMachine internal constructor(
     internal val settled: StateFlow<Boolean> =
         riveWorker.stateMachineSettled(stateMachineHandle)
 
+    /** The pointer this state machine wants locked, or null. */
+    internal val pointerLockWanted: StateFlow<Int?> by lazy {
+        riveWorker.pointerLockWanted(stateMachineHandle)
+    }
+
     /**
      * The latest known focus state for this state machine.
      *

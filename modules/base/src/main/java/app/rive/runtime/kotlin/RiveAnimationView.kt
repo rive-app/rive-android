@@ -2,6 +2,7 @@ package app.rive.runtime.kotlin
 
 import android.annotation.TargetApi
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
@@ -9,11 +10,13 @@ import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
 import android.util.SparseBooleanArray
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import androidx.annotation.CallSuper
 import androidx.annotation.RawRes
+import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.core.util.keyIterator
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -22,6 +25,7 @@ import androidx.lifecycle.LifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import app.rive.RiveLog
+import app.rive.RivePointerLock
 import app.rive.runtime.kotlin.ResourceType.Companion.makeMaybeResource
 import app.rive.runtime.kotlin.controllers.ControllerState
 import app.rive.runtime.kotlin.controllers.ControllerStateManagement
@@ -244,6 +248,93 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
 
     /** Track which pointer IDs are inside the view bounds. Used for pointer exit events. */
     private val pointersInsideView = SparseBooleanArray()
+
+    /** Locks the mouse for a state machine that asks, where Android can capture a pointer. */
+    private val pointerLock: RivePointerLock? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) newPointerLock() else null
+
+    /** Focusability to put back after a lock, which needs focus to hear the captured mouse. */
+    private var focusableBeforeLock: Pair<Boolean, Boolean>? = null
+
+    /** The view the lock took focus from, to hand it back. */
+    private var focusBeforeLock: View? = null
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun newPointerLock() = RivePointerLock(
+        capture = { on ->
+            RiveLog.d(TAG) { "Pointer capture ${if (on) "requested" else "released"}" }
+            if (on) {
+                // An ask made again must not take the lock's own focus for the state to restore.
+                if (focusableBeforeLock == null) {
+                    focusableBeforeLock = isFocusable to isFocusableInTouchMode
+                    focusBeforeLock = rootView.findFocus()?.takeIf { it !== this }
+                }
+                isFocusable = true
+                isFocusableInTouchMode = true
+                // Android gives no capture, and no answer, to a window without focus, and the
+                // captured mouse and Escape go to the focused view.
+                val canAsk = hasWindowFocus() && requestFocus()
+                if (canAsk) requestPointerCapture()
+                canAsk
+            } else {
+                releasePointerCapture()
+                // Read first: dropping focusability drops focus, which forgets the old holder.
+                val focusBefore = focusBeforeLock
+                focusBeforeLock = null
+                focusableBeforeLock?.let { (focusable, inTouchMode) ->
+                    isFocusableInTouchMode = inTouchMode
+                    isFocusable = focusable
+                }
+                focusableBeforeLock = null
+                focusBefore?.takeIf { it.isAttachedToWindow }?.requestFocus()
+                true
+            }
+        },
+        answer = { locked -> controller.pointerLockChanged(locked) },
+        move = { id, x, y -> controller.pointerMoveRelative(id, x, y) },
+        press = { id, down ->
+            // A locked pointer stays where the lock froze it, so the position is unread.
+            val type = if (down) PointerEvents.POINTER_DOWN else PointerEvents.POINTER_UP
+            controller.pointerEvent(type, id, 0f, 0f)
+        },
+    )
+
+    private fun followPointerLock() {
+        pointerLock?.wanted(controller.pointerLockWanted())
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) {
+            // Focus moved on by the user's hand, so it stays where it went.
+            focusBeforeLock = null
+            pointerLock?.release()
+        }
+    }
+
+    override fun onPointerCaptureChange(hasCapture: Boolean) {
+        super.onPointerCaptureChange(hasCapture)
+        pointerLock?.captureChanged(hasCapture)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
+        val lock = pointerLock?.takeIf { it.pointer != null }
+            ?: return super.onCapturedPointerEvent(event)
+        lock.captured(event)
+        // A state machine that stopped wanting the lock, or is gone, gives the cursor back.
+        followPointerLock()
+        return true
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val lock = pointerLock?.takeIf { it.pointer != null }
+        if (lock == null || keyCode != KeyEvent.KEYCODE_ESCAPE) {
+            return super.onKeyDown(keyCode, event)
+        }
+        lock.release()
+        return true
+    }
 
     /**
      * Whether multitouch is enabled. When false, only the primary pointer (index 0) will be
@@ -608,6 +699,7 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
 
     /** Pauses all playing [animation instances][LinearAnimationInstance]. */
     fun pause() {
+        pointerLock?.release()
         artboardRenderer?.stop()
         controller.pause()
         stopFrameMetrics()
@@ -641,6 +733,7 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
      * [animation instances][LinearAnimationInstance] for the animation in the file.
      */
     fun stop() {
+        pointerLock?.release()
         controller.stopAnimations()
         stopFrameMetrics()
     }
@@ -1118,6 +1211,7 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
     }
 
     override fun onDetachedFromWindow() {
+        pointerLock?.release()
         // Deactivate the controller before onDetachedFromWindow().
         controller.isActive = false
         stopFrameMetrics()
@@ -1272,6 +1366,16 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
             // First pointer
             MotionEvent.ACTION_DOWN -> {
                 val (id, x, y) = pointerInfoAt(event.actionIndex)
+                pointerLock?.let { lock ->
+                    // A finger has no cursor to lock.
+                    val mouse =
+                        event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_MOUSE
+                    // A finger goes by the mouse's pointer, so it would steer the lock.
+                    if (!mouse) lock.release()
+                    lock.mousePointer = id.takeIf { mouse }
+                    lock.mouseDown = mouse
+                    controller.canLockPointer(mouse)
+                }
                 pointersInsideView.put(id, inBounds(x, y))
                 controller.pointerEvent(PointerEvents.POINTER_DOWN, id, x, y)
             }
@@ -1317,8 +1421,12 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
             // The last pointer up. Not necessarily the initiating pointer.
             MotionEvent.ACTION_UP -> {
                 val (id, x, y) = pointerInfoAt(event.actionIndex)
+                pointerLock?.mouseDown = false
                 controller.pointerEvent(PointerEvents.POINTER_UP, id, x, y)
-                controller.pointerEvent(PointerEvents.POINTER_EXIT, id, x, y)
+                // An exit would end the lock a script holds past its mouse's release.
+                if (pointerLock?.mousePointer != id || controller.pointerLockWanted() != id) {
+                    controller.pointerEvent(PointerEvents.POINTER_EXIT, id, x, y)
+                }
                 if (pointersInsideView.get(id)) performClick()
                 // Last pointer up: reset state
                 pointersInsideView.clear()
@@ -1330,6 +1438,9 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
                 val keyIterator = pointersInsideView.keyIterator()
                 while (keyIterator.hasNext()) {
                     val remainingId = keyIterator.next()
+                    // Android cancels the mouse's gesture as it captures the pointer, and
+                    // lifting it would end the drag that goes on locked.
+                    if (remainingId == pointerLock?.pointer) continue
                     // We don't have coordinates for these pointers, so we send -1,-1
                     controller.pointerEvent(
                         PointerEvents.POINTER_UP,
@@ -1353,6 +1464,9 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
             }
         }
 
+        if (pointerLock?.mousePointer != null) {
+            followPointerLock()
+        }
         return returnVal
     }
 }

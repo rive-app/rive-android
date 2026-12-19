@@ -161,6 +161,24 @@
                 android:textColor="@color/textColorPrimary" />
 
             <Button
+                android:id="@+id/go_compose_pointer_lock"
+                style="@style/Widget.Material3.Button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginVertical="4dp"
+                android:text="Compose Pointer Lock"
+                android:textColor="@color/textColorPrimary" />
+
+            <Button
+                android:id="@+id/go_pointer_lock"
+                style="@style/Widget.Material3.Button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginVertical="4dp"
+                android:text="Pointer Lock"
+                android:textColor="@color/textColorPrimary" />
+
+            <Button
                 android:id="@+id/go_simple"
                 style="@style/Widget.Material3.Button"
                 android:layout_width="fill_parent"

@@ -40,6 +40,15 @@ class StateMachineInstance(unsafeCppPointer: Long, private val fileLock: Reentra
 
     private external fun cppPointerMove(cppPointer: Long, pointerID: Int, x: Float, y: Float)
     private external fun cppPointerExit(cppPointer: Long, pointerID: Int, x: Float, y: Float)
+    private external fun cppCanLockPointer(cppPointer: Long, value: Boolean)
+    private external fun cppPointerLockWanted(cppPointer: Long): Int
+    private external fun cppPointerLockChanged(cppPointer: Long, locked: Boolean)
+    private external fun cppPointerMoveRelative(
+        cppPointer: Long,
+        pointerID: Int,
+        x: Float,
+        y: Float,
+    )
     private external fun cppSetViewModelInstance(cppPointer: Long, viewModel: Long)
 
     external override fun cppDelete(pointer: Long)
@@ -104,6 +113,24 @@ class StateMachineInstance(unsafeCppPointer: Long, private val fileLock: Reentra
     fun pointerExit(pointerID: Int, x: Float, y: Float) = synchronized(fileLock) {
         cppPointerExit(cppPointer, pointerID, x, y)
     }
+
+    /** Says whether the host can lock the pointer. Until it can, every ask is refused. */
+    internal fun canLockPointer(value: Boolean) = synchronized(fileLock) {
+        cppCanLockPointer(cppPointer, value)
+    }
+
+    /** The pointer this state machine wants locked, or null. */
+    internal val pointerLockWanted: Int?
+        get() = synchronized(fileLock) { cppPointerLockWanted(cppPointer).takeIf { it >= 0 } }
+
+    /** Answers the wanted lock, or says the host lost it. */
+    internal fun pointerLockChanged(locked: Boolean) = synchronized(fileLock) {
+        cppPointerLockChanged(cppPointer, locked)
+    }
+
+    /** Moves the locked pointer by a distance in artboard units. */
+    internal fun pointerMoveRelative(pointerID: Int, x: Float, y: Float) =
+        synchronized(fileLock) { cppPointerMoveRelative(cppPointer, pointerID, x, y) }
 
     /**
      * @return The number of inputs configured for the state machine.
