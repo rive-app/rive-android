@@ -98,8 +98,9 @@ if (WITH_RIVE_AUDIO)
             MA_NO_RESOURCE_MANAGER)
     # Value for Premake --with_rive_audio
     set(RIVE_AUDIO_ARG "system")
+    set(RIVE_OPUS_ARG "--with_rive_opus")
     # Add to the list of static libraries
-    list(APPEND static_libs miniaudio)
+    list(APPEND static_libs miniaudio rive_opus)
 else ()
     # Value for Premake --with_rive_audio
     set(RIVE_AUDIO_ARG "disabled")
@@ -176,7 +177,7 @@ set(RIVE_ANDROID_PREMAKE_ARGS "--with_rive_text --with_rive_layout --with_rive_c
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/premake5_cpp_runtime.lua")
 execute_process(
-        COMMAND ${CMAKE_COMMAND} -E env "RIVE_PREMAKE_ARGS=${RIVE_ANDROID_PREMAKE_ARGS}" bash ${RIVE_RUNTIME_DIR}/build/build_rive.sh --file=premake5_cpp_runtime.lua android ninja ${CONFIG} ${RIVE_ARCH} --with_vulkan --no-rive-decoders --with_rive_audio=${RIVE_AUDIO_ARG} ${RIVE_SCRIPTING_ARG} ${RIVE_ASAN_FLAG} -- rive_cpp_runtime
+        COMMAND ${CMAKE_COMMAND} -E env "RIVE_PREMAKE_ARGS=${RIVE_ANDROID_PREMAKE_ARGS}" bash ${RIVE_RUNTIME_DIR}/build/build_rive.sh --file=premake5_cpp_runtime.lua android ninja ${CONFIG} ${RIVE_ARCH} --with_vulkan --no-rive-decoders --with_rive_audio=${RIVE_AUDIO_ARG} ${RIVE_OPUS_ARG} ${RIVE_SCRIPTING_ARG} ${RIVE_ASAN_FLAG} -- rive_cpp_runtime
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         RESULT_VARIABLE SCRIPT_RESULT
         OUTPUT_VARIABLE SCRIPT_OUTPUT

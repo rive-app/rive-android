@@ -34,4 +34,9 @@ do
         'miniaudio',
         'luau_vm',
     })
+    filter({ 'options:with_rive_opus' })
+    do
+        links({ 'rive_opus' })
+    end
+    filter({})
 end
