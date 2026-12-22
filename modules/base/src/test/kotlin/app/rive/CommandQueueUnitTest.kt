@@ -1747,6 +1747,58 @@ class CommandQueueUnitTest : FunSpec({
         }
     }
 
+    test("pointerDown and pointerUp pass the button's native value") {
+        val commandQueue = CommandQueue(renderContextMock, commandQueueBridgeMock)
+        val stateMachineHandle = StateMachineHandle(HANDLE_NUM)
+        val fit = Fit.Contain(Alignment.Center)
+        val downButtons = mutableListOf<Int>()
+        val upButtons = mutableListOf<Int>()
+
+        every {
+            commandQueueBridgeMock.cppPointerDown(
+                COMMAND_QUEUE_ADDR,
+                HANDLE_NUM,
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                capture(downButtons)
+            )
+        } just runs
+        every {
+            commandQueueBridgeMock.cppPointerUp(
+                COMMAND_QUEUE_ADDR,
+                HANDLE_NUM,
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                capture(upButtons)
+            )
+        } just runs
+
+        RivePointerButton.entries.forEach { button ->
+            commandQueue.pointerDown(stateMachineHandle, fit, 100f, 50f, 1, 10f, 20f, button)
+            commandQueue.pointerUp(stateMachineHandle, fit, 100f, 50f, 1, 10f, 20f, button)
+        }
+        // Without a button, both send the primary button.
+        commandQueue.pointerDown(stateMachineHandle, fit, 100f, 50f, 1, 10f, 20f)
+        commandQueue.pointerUp(stateMachineHandle, fit, 100f, 50f, 1, 10f, 20f)
+
+        val expected = RivePointerButton.entries.map { it.nativeMapping } +
+            RivePointerButton.Primary.nativeMapping
+        downButtons shouldBe expected
+        upButtons shouldBe expected
+    }
+
     test("Enable semantics invokes native") {
         val commandQueue = CommandQueue(renderContextMock, commandQueueBridgeMock)
         val stateMachineHandle = StateMachineHandle(HANDLE_NUM)

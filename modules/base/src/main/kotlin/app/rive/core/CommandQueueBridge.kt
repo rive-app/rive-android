@@ -487,6 +487,7 @@ interface CommandQueueBridge {
         pointerID: Int,
         x: Float,
         y: Float,
+        button: Int,
     )
 
     fun cppPointerUp(
@@ -500,6 +501,7 @@ interface CommandQueueBridge {
         pointerID: Int,
         x: Float,
         y: Float,
+        button: Int,
     )
 
     fun cppPointerCancel(
@@ -1076,6 +1078,7 @@ internal class CommandQueueJNIBridge : CommandQueueBridge {
         pointerID: Int,
         x: Float,
         y: Float,
+        button: Int,
     )
 
     external override fun cppPointerUp(
@@ -1089,6 +1092,7 @@ internal class CommandQueueJNIBridge : CommandQueueBridge {
         pointerID: Int,
         x: Float,
         y: Float,
+        button: Int,
     )
 
     external override fun cppPointerCancel(

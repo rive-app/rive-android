@@ -1,6 +1,7 @@
 package app.rive
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
@@ -11,76 +12,84 @@ internal enum class RivePointerCommand { Press, Move, Release, Cancel, Exit }
 /**
  * Keeps transitions local to each contact in a multi-pointer Compose event.
  *
- * @param activePointers Press and hover state retained across recompositions.
- * @param dispatch Sends a pointer event to Rive at its surface position.
+ * A press sends a down for each of its mouse buttons, and its release sends an up for each of them.
+ * The dispatcher reads the buttons when the first one is pressed and releases them when the last
+ * one is released, so a button pressed while another is held isn't reported. A release sends ups
+ * only for a press that [pointers] recorded and that wasn't cancelled, and a pointer that leaves
+ * while pressed keeps its press.
+ *
+ * @param pointers The pointer state to continue from, shared with the dispatchers of replaced
+ *    filters.
+ * @param dispatch Sends a pointer event to Rive at its surface position, with its mouse button.
+ *    Moves, cancels, and exits always get [RivePointerButton.Primary].
  */
 internal class RivePointerInputDispatcher(
-    private val activePointers: MutableMap<Int, ActivePointer> = mutableMapOf(),
-    private val dispatch: (RivePointerCommand, Int, Offset) -> Unit,
+    private val pointers: RivePointerInputState = RivePointerInputState(),
+    private val dispatch: (RivePointerCommand, Int, Offset, RivePointerButton) -> Unit,
 ) {
-    /**
-     * A pointer tracked for cancellation, including both pressed and hovering pointers.
-     *
-     * @property position The last known position in surface coordinates.
-     * @property dispatchedPress Whether we dispatched a press to Rive for this pointer. Only
-     *     these pointers require cancellation rather than just an exit.
-     */
-    class ActivePointer(var position: Offset, val dispatchedPress: Boolean)
-
     /**
      * Dispatches transitions and movement for one pointer in a Compose event.
      *
      * @param type The type of the entire event.
      * @param change The current and previous state of this pointer.
+     * @param buttons The buttons held during the entire event. Only a press reads them.
      */
-    fun onChange(type: PointerEventType, change: PointerInputChange) {
+    fun onChange(type: PointerEventType, change: PointerInputChange, buttons: PointerButtons) {
         val id = change.id.value.toInt()
         val position = change.position
         val movedWhilePressed = change.pressed && position != change.previousPosition
         when {
-            type == PointerEventType.Exit -> {
-                activePointers.remove(id)
-                dispatch(RivePointerCommand.Exit, id, position)
+            type == PointerEventType.Exit && !change.pressed -> {
+                pointers.exit(id)
+                dispatch(RivePointerCommand.Exit, id, position, RivePointerButton.Primary)
             }
 
             change.pressed && !change.previousPressed -> {
-                activePointers[id] = ActivePointer(position, dispatchedPress = true)
-                dispatch(RivePointerCommand.Press, id, position)
-            }
-
-            !change.pressed && change.previousPressed -> {
-                dispatch(RivePointerCommand.Release, id, position)
-                if (change.type == PointerType.Mouse) {
-                    // A mouse goes on hovering, and an exit would end its lock.
-                    activePointers[id] = ActivePointer(position, dispatchedPress = false)
-                } else {
-                    activePointers.remove(id)
-                    // Rive expects up and exit when a pointer is released along the Z
-                    // axis.
-                    dispatch(RivePointerCommand.Exit, id, position)
+                val pressedButtons = RivePointerButton.fromCompose(change.type, buttons)
+                pointers.press(id, position, pressedButtons)
+                pressedButtons.forEach { button ->
+                    dispatch(RivePointerCommand.Press, id, position, button)
                 }
             }
 
-            type == PointerEventType.Move || movedWhilePressed -> {
-                activePointers.getOrPut(id) {
-                    ActivePointer(position, dispatchedPress = false)
-                }.position = position
-                dispatch(RivePointerCommand.Move, id, position)
+            !change.pressed && change.previousPressed -> {
+                val releasedButtons = pointers.release(id)
+                releasedButtons.forEach { button ->
+                    dispatch(RivePointerCommand.Release, id, position, button)
+                }
+                if (change.type == PointerType.Mouse) {
+                    // A mouse goes on hovering, and an exit would end its lock.
+                    pointers.move(id, position)
+                } else {
+                    // Rive expects up and exit when a pointer is released along the Z
+                    // axis.
+                    dispatch(RivePointerCommand.Exit, id, position, RivePointerButton.Primary)
+                }
+            }
+
+            // A pointer that leaves while pressed moves out instead, because an exit would end its
+            // press in Rive before its release or a cancel could.
+            type == PointerEventType.Move || type == PointerEventType.Exit || movedWhilePressed -> {
+                pointers.move(id, position)
+                dispatch(RivePointerCommand.Move, id, position, RivePointerButton.Primary)
             }
         }
     }
 
-    /** Cancels presses and exits hover-only pointers at their last known positions. */
+    /**
+     * Cancels presses and exits pointers that may still hover in Rive, at their last known
+     * positions. Their later releases send no ups.
+     */
     fun cancel() {
-        val pointers = activePointers.toMap()
-        activePointers.clear()
-        pointers.forEach { (id, pointer) ->
-            val command = if (pointer.dispatchedPress) {
-                RivePointerCommand.Cancel
-            } else {
-                RivePointerCommand.Exit
+        pointers.cancel().forEach { (id, pointer) ->
+            if (pointer.pressedButtons.isNotEmpty()) {
+                dispatch(RivePointerCommand.Cancel, id, pointer.position, RivePointerButton.Primary)
             }
-            dispatch(command, id, pointer.position)
+            // Rive's cancel exits only a pointer whose press it received, and Rive receives a
+            // right or middle press only over a listener for that button.
+            if (RivePointerButton.Primary !in pointer.pressedButtons) {
+                dispatch(RivePointerCommand.Exit, id, pointer.position, RivePointerButton.Primary)
+            }
         }
     }
 }

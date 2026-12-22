@@ -38,6 +38,7 @@ import app.rive.RiveIncompatibleResourceException
 import app.rive.RiveInitializationException
 import app.rive.RiveKeyPress
 import app.rive.RiveLog
+import app.rive.RivePointerButton
 import app.rive.RiveRenderException
 import app.rive.RiveResourceClosedException
 import app.rive.RiveShutdownException
@@ -4117,6 +4118,7 @@ class CommandQueue internal constructor(
      * @param fit The fit mode of the artboard.
      * @param surfaceWidth The width of the surface the artboard is drawn to.
      * @param surfaceHeight The height of the surface the artboard is drawn to.
+     * @param pointerID The ID of the pointer. Use the same ID for every event of one pointer.
      * @param pointerX The X coordinate of the pointer in surface space.
      * @param pointerY The Y coordinate of the pointer in surface space.
      * @throws RiveResourceClosedException If this command queue has been disposed.
@@ -4144,8 +4146,9 @@ class CommandQueue internal constructor(
     )
 
     /**
-     * Notify the state machine that the pointer (typically a user's touch) has touched down. This
-     * is used to interact with the state machine, triggering pointer events.
+     * Notify the state machine that the pointer (typically a user's touch) has touched down with
+     * [RivePointerButton.Primary]. This is used to interact with the state machine, triggering
+     * pointer events.
      *
      * The additional parameters are required for calculating the pointer position in artboard
      * space.
@@ -4154,6 +4157,7 @@ class CommandQueue internal constructor(
      * @param fit The fit mode of the artboard.
      * @param surfaceWidth The width of the surface the artboard is drawn to.
      * @param surfaceHeight The height of the surface the artboard is drawn to.
+     * @param pointerID The ID of the pointer. Use the same ID for every event of one pointer.
      * @param pointerX The X coordinate of the pointer in surface space.
      * @param pointerY The Y coordinate of the pointer in surface space.
      * @throws RiveResourceClosedException If this command queue has been disposed.
@@ -4167,7 +4171,50 @@ class CommandQueue internal constructor(
         pointerID: Int,
         pointerX: Float,
         pointerY: Float,
-    ) = bridge.cppPointerDown(
+    ): Unit = pointerDown(
+        stateMachineHandle,
+        fit,
+        surfaceWidth,
+        surfaceHeight,
+        pointerID,
+        pointerX,
+        pointerY,
+        RivePointerButton.Primary,
+    )
+
+    /**
+     * Notify the state machine that the pointer (typically a user's touch) has touched down. This
+     * is used to interact with the state machine, triggering pointer events.
+     *
+     * A press of [RivePointerButton.Secondary] or [RivePointerButton.Middle] reaches the state
+     * machine only where one of its listeners responds to that button. A
+     * [RivePointerButton.Primary] press always reaches it.
+     *
+     * The additional parameters are required for calculating the pointer position in artboard
+     * space.
+     *
+     * @param stateMachineHandle The handle of the state machine to notify.
+     * @param fit The fit mode of the artboard.
+     * @param surfaceWidth The width of the surface the artboard is drawn to.
+     * @param surfaceHeight The height of the surface the artboard is drawn to.
+     * @param pointerID The ID of the pointer. Use the same ID for every event of one pointer.
+     * @param pointerX The X coordinate of the pointer in surface space.
+     * @param pointerY The Y coordinate of the pointer in surface space.
+     * @param button The mouse button that was pressed. See [RivePointerButton] for how input maps
+     *    to it.
+     * @throws RiveResourceClosedException If this command queue has been disposed.
+     */
+    @Throws(RiveResourceClosedException::class)
+    fun pointerDown(
+        stateMachineHandle: StateMachineHandle,
+        fit: Fit,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        pointerX: Float,
+        pointerY: Float,
+        button: RivePointerButton,
+    ): Unit = bridge.cppPointerDown(
         requireNativePointer(),
         stateMachineHandle.handle,
         fit.nativeMapping,
@@ -4177,12 +4224,14 @@ class CommandQueue internal constructor(
         surfaceHeight,
         pointerID,
         pointerX,
-        pointerY
+        pointerY,
+        button.nativeMapping
     )
 
     /**
-     * Notify the state machine that the pointer (typically a user's touch) has lifted up. This is
-     * used to interact with the state machine, triggering pointer events.
+     * Notify the state machine that the pointer (typically a user's touch) has lifted up, ending a
+     * [RivePointerButton.Primary] press. This is used to interact with the state machine,
+     * triggering pointer events.
      *
      * The additional parameters are required for calculating the pointer position in artboard
      * space.
@@ -4191,6 +4240,7 @@ class CommandQueue internal constructor(
      * @param fit The fit mode of the artboard.
      * @param surfaceWidth The width of the surface the artboard is drawn to.
      * @param surfaceHeight The height of the surface the artboard is drawn to.
+     * @param pointerID The ID of the pointer. Use the same ID for every event of one pointer.
      * @param pointerX The X coordinate of the pointer in surface space.
      * @param pointerY The Y coordinate of the pointer in surface space.
      * @throws RiveResourceClosedException If this command queue has been disposed.
@@ -4204,7 +4254,53 @@ class CommandQueue internal constructor(
         pointerID: Int,
         pointerX: Float,
         pointerY: Float,
-    ) = bridge.cppPointerUp(
+    ): Unit = pointerUp(
+        stateMachineHandle,
+        fit,
+        surfaceWidth,
+        surfaceHeight,
+        pointerID,
+        pointerX,
+        pointerY,
+        RivePointerButton.Primary,
+    )
+
+    /**
+     * Notify the state machine that the pointer (typically a user's touch) has lifted up. This is
+     * used to interact with the state machine, triggering pointer events.
+     *
+     * A release of [RivePointerButton.Secondary] or [RivePointerButton.Middle] reaches the state
+     * machine only when its press did. A [RivePointerButton.Primary] release always reaches it.
+     *
+     * Send a [RivePointerButton.Secondary] or [RivePointerButton.Middle] release only for a press
+     * you sent with [pointerDown]. Otherwise it can pair with an earlier press of that pointer and
+     * button that reached the state machine but was never released.
+     *
+     * The additional parameters are required for calculating the pointer position in artboard
+     * space.
+     *
+     * @param stateMachineHandle The handle of the state machine to notify.
+     * @param fit The fit mode of the artboard.
+     * @param surfaceWidth The width of the surface the artboard is drawn to.
+     * @param surfaceHeight The height of the surface the artboard is drawn to.
+     * @param pointerID The ID of the pointer. Use the same ID for every event of one pointer.
+     * @param pointerX The X coordinate of the pointer in surface space.
+     * @param pointerY The Y coordinate of the pointer in surface space.
+     * @param button The mouse button of the press that this release ends, because Android reports
+     *    no buttons when a pointer goes up.
+     * @throws RiveResourceClosedException If this command queue has been disposed.
+     */
+    @Throws(RiveResourceClosedException::class)
+    fun pointerUp(
+        stateMachineHandle: StateMachineHandle,
+        fit: Fit,
+        surfaceWidth: Float,
+        surfaceHeight: Float,
+        pointerID: Int,
+        pointerX: Float,
+        pointerY: Float,
+        button: RivePointerButton,
+    ): Unit = bridge.cppPointerUp(
         requireNativePointer(),
         stateMachineHandle.handle,
         fit.nativeMapping,
@@ -4214,7 +4310,8 @@ class CommandQueue internal constructor(
         surfaceHeight,
         pointerID,
         pointerX,
-        pointerY
+        pointerY,
+        button.nativeMapping
     )
 
     /**
@@ -4262,6 +4359,7 @@ class CommandQueue internal constructor(
      * @param fit The fit mode of the artboard.
      * @param surfaceWidth The width of the surface the artboard is drawn to.
      * @param surfaceHeight The height of the surface the artboard is drawn to.
+     * @param pointerID The ID of the pointer. Use the same ID for every event of one pointer.
      * @param pointerX The X coordinate of the pointer in surface space.
      * @param pointerY The Y coordinate of the pointer in surface space.
      * @throws RiveResourceClosedException If this command queue has been disposed.

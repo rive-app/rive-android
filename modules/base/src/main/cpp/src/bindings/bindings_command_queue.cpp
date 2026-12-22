@@ -3786,7 +3786,8 @@ extern "C"
       jfloat surfaceHeight,
       jint pointerID,
       jfloat pointerX,
-      jfloat pointerY)
+      jfloat pointerY,
+      jint button)
   {
     auto commandQueue = reinterpret_cast<rive::CommandQueue*>(ref);
     rive::CommandQueue::PointerEvent event{
@@ -3800,6 +3801,8 @@ extern "C"
             static_cast<float_t>(pointerY)),
         .scaleFactor = static_cast<float>(layoutScale)};
     event.pointerId = static_cast<int>(pointerID);
+    event.button = static_cast<rive::PointerButton>(button);
+    event.requireButtonListener = true;
 
     commandQueue->pointerDown(
         handleFromLong<rive::StateMachineHandle>(stateMachineHandle),
@@ -3818,7 +3821,8 @@ extern "C"
       jfloat surfaceHeight,
       jint pointerID,
       jfloat pointerX,
-      jfloat pointerY)
+      jfloat pointerY,
+      jint button)
   {
     auto commandQueue = reinterpret_cast<rive::CommandQueue*>(ref);
     rive::CommandQueue::PointerEvent event{
@@ -3832,6 +3836,8 @@ extern "C"
             static_cast<float_t>(pointerY)),
         .scaleFactor = static_cast<float>(layoutScale)};
     event.pointerId = static_cast<int>(pointerID);
+    event.button = static_cast<rive::PointerButton>(button);
+    event.requireButtonListener = true;
 
     commandQueue->pointerUp(
         handleFromLong<rive::StateMachineHandle>(stateMachineHandle),

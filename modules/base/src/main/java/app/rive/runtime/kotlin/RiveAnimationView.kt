@@ -292,7 +292,8 @@ open class RiveAnimationView(context: Context, attrs: AttributeSet? = null) :
         },
         answer = { locked -> controller.pointerLockChanged(locked) },
         move = { id, x, y -> controller.pointerMoveRelative(id, x, y) },
-        press = { id, down ->
+        // This view sends every press as the primary button, so it ignores the buttons.
+        press = { id, down, _ ->
             // A locked pointer stays where the lock froze it, so the position is unread.
             val type = if (down) PointerEvents.POINTER_DOWN else PointerEvents.POINTER_UP
             controller.pointerEvent(type, id, 0f, 0f)

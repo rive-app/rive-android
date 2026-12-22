@@ -1,5 +1,6 @@
 package app.rive
 
+import android.view.MotionEvent
 import app.rive.core.ArtboardHandle
 import app.rive.core.CommandQueue
 import app.rive.core.StateMachineHandle
@@ -11,6 +12,8 @@ import io.mockk.runs
 import io.mockk.verify
 
 private const val MOUSE = 7
+private const val PRIMARY = MotionEvent.BUTTON_PRIMARY
+private const val SECONDARY = MotionEvent.BUTTON_SECONDARY
 
 /** Records what a [RivePointerLock] asks of its host, in order. */
 private class LockHost {
@@ -23,7 +26,7 @@ private class LockHost {
         },
         answer = { locked -> calls += "answer $locked" },
         move = { id, x, y -> calls += "move $id $x $y" },
-        press = { id, down -> calls += "press $id $down" },
+        press = { id, down, buttons -> calls += "press $id $down $buttons" },
     )
 
     /** Presses the mouse and has Android grant the capture its drag asks for. */
@@ -58,16 +61,38 @@ class RivePointerLockUnitTest : FunSpec({
     test("captured motion moves the pointer and a lifted button lifts it") {
         val host = LockHost()
         host.lockMouse()
-        host.lock.captured(relative = true, x = 4f, y = -2f, buttonDown = true)
-        host.lock.captured(relative = true, x = 0f, y = 0f, buttonDown = false)
-        host.calls shouldBe listOf("move $MOUSE 4.0 -2.0", "press $MOUSE false")
+        host.lock.captured(relative = true, x = 4f, y = -2f, buttonState = PRIMARY)
+        host.lock.captured(relative = true, x = 0f, y = 0f, buttonState = 0)
+        host.calls shouldBe listOf("move $MOUSE 4.0 -2.0", "press $MOUSE false [Primary]")
+    }
+
+    test("a release lifts the buttons the mouse pressed before the lock") {
+        val host = LockHost()
+        host.lock.mouseButtons = listOf(RivePointerButton.Secondary)
+        host.lockMouse()
+        host.lock.captured(relative = true, x = 0f, y = 0f, buttonState = 0)
+        host.calls shouldBe listOf("press $MOUSE false [Secondary]")
+    }
+
+    test("a press while locked sends the buttons it holds, and its release lifts them") {
+        val host = LockHost()
+        host.lock.mousePointer = MOUSE
+        host.lock.wanted(MOUSE)
+        host.lock.captureChanged(true)
+        host.calls.clear()
+        host.lock.captured(relative = true, x = 0f, y = 0f, buttonState = SECONDARY)
+        host.lock.captured(relative = true, x = 0f, y = 0f, buttonState = 0)
+        host.calls shouldBe listOf(
+            "press $MOUSE true [Secondary]",
+            "press $MOUSE false [Secondary]",
+        )
     }
 
     test("nothing moves before Android grants the capture") {
         val host = LockHost()
         host.lock.mousePointer = MOUSE
         host.lock.wanted(MOUSE)
-        host.lock.captured(relative = true, x = 4f, y = 0f, buttonDown = true)
+        host.lock.captured(relative = true, x = 4f, y = 0f, buttonState = PRIMARY)
         host.calls shouldBe listOf("capture true")
     }
 
@@ -125,7 +150,7 @@ class RivePointerLockUnitTest : FunSpec({
     test("a captured device that reports no distance ends the lock") {
         val host = LockHost()
         host.lockMouse()
-        host.lock.captured(relative = false, x = 300f, y = 200f, buttonDown = true)
+        host.lock.captured(relative = false, x = 300f, y = 200f, buttonState = PRIMARY)
         host.calls shouldBe listOf("capture false", "answer false")
     }
 })

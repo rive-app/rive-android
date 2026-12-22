@@ -44,7 +44,8 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private typealias PointerFn = (StateMachineHandle, Fit, Float, Float, Int, Float, Float) -> Unit
+private typealias PointerFn =
+    (StateMachineHandle, Fit, Float, Float, Int, Float, Float, RivePointerButton) -> Unit
 
 /**
  * Marks APIs that use experimental hardware bitmap rendering.
@@ -350,11 +351,21 @@ class RiveCanvasSession private constructor(
         color = clearColor
     }
 
-    /** Memoized pointer functions to avoid allocating lambdas during pointer event handling. */
+    /**
+     * Memoized pointer functions to avoid allocating lambdas during pointer event handling. Moves
+     * and exits have no button.
+     */
     private val pointerDownFn: PointerFn = riveWorker::pointerDown
-    private val pointerMoveFn: PointerFn = riveWorker::pointerMove
+    private val pointerMoveFn: PointerFn = { stateMachineHandle, fit, width, height, id, x, y, _ ->
+        riveWorker.pointerMove(stateMachineHandle, fit, width, height, id, x, y)
+    }
     private val pointerUpFn: PointerFn = riveWorker::pointerUp
-    private val pointerExitFn: PointerFn = riveWorker::pointerExit
+    private val pointerExitFn: PointerFn = { stateMachineHandle, fit, width, height, id, x, y, _ ->
+        riveWorker.pointerExit(stateMachineHandle, fit, width, height, id, x, y)
+    }
+
+    /** Buttons each pressed pointer releases. */
+    private val heldButtons = HeldPointerButtons()
 
     /**
      * Pairs the start and end of this session's settled wait in the trace, even when another
@@ -898,6 +909,14 @@ class RiveCanvasSession private constructor(
      * Coordinates are interpreted in the same canvas space as [draw], then mapped into the
      * configured draw region set with [setRegion] before forwarding to Rive.
      *
+     * Android reports mouse clicks as touch events, and the session passes on the mouse button of
+     * each press. A right or middle click reaches the state machine only where one of its listeners
+     * responds to that button. Touchscreen, stylus, and eraser presses are
+     * [RivePointerButton.Primary]. Rive reads the buttons when the first one is pressed and
+     * releases them when the last one is released, so a button pressed while another is held isn't
+     * reported. The session doesn't forward mouse hover, so a mouse that moves with no button held
+     * doesn't reach pointer enter, exit, or move listeners.
+     *
      * @return true when this session handled the event type.
      * @throws RiveResourceClosedException If this session has been closed or the owning Rive worker
      *    has been disposed.
@@ -908,6 +927,17 @@ class RiveCanvasSession private constructor(
         closer.checkOpen()
 
         if (renderRegion.isEmpty) {
+            // Nothing is dispatched, but a press still replaces its pointer's held buttons, so its
+            // release after the region comes back can't send the up of an earlier right or middle
+            // press.
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                val index = event.actionIndex
+                heldButtons.pressUndelivered(
+                    event.getPointerId(index),
+                    RivePointerButton.fromMotionEvent(event.getToolType(index), event.buttonState)
+                )
+            }
             return false
         }
 
@@ -918,7 +948,11 @@ class RiveCanvasSession private constructor(
             x >= renderRegion.left && x < renderRegion.right &&
                 y >= renderRegion.top && y < renderRegion.bottom
 
-        fun dispatchPointer(index: Int, pointerFn: PointerFn) {
+        fun dispatchPointer(
+            index: Int,
+            pointerFn: PointerFn,
+            button: RivePointerButton = RivePointerButton.Primary,
+        ) {
             val xInRegion = event.getX(index) - renderRegion.left
             val yInRegion = event.getY(index) - renderRegion.top
             val pointerId = event.getPointerId(index)
@@ -929,7 +963,8 @@ class RiveCanvasSession private constructor(
                 surfaceHeight,
                 pointerId,
                 xInRegion,
-                yInRegion
+                yInRegion,
+                button
             )
         }
 
@@ -938,12 +973,20 @@ class RiveCanvasSession private constructor(
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_POINTER_DOWN,
                 -> {
-                    val actionX = event.getX(event.actionIndex)
-                    val actionY = event.getY(event.actionIndex)
-                    if (!containsInRegion(actionX, actionY)) {
+                    val index = event.actionIndex
+                    val pointerId = event.getPointerId(index)
+                    val buttons = RivePointerButton.fromMotionEvent(
+                        event.getToolType(index),
+                        event.buttonState
+                    )
+                    if (!containsInRegion(event.getX(index), event.getY(index))) {
+                        heldButtons.pressUndelivered(pointerId, buttons)
                         return@traceSection false
                     }
-                    dispatchPointer(event.actionIndex, pointerDownFn)
+                    heldButtons.press(pointerId, buttons)
+                    repeat(buttons.size) { buttonIndex ->
+                        dispatchPointer(index, pointerDownFn, buttons[buttonIndex])
+                    }
                     true
                 }
 
@@ -963,14 +1006,25 @@ class RiveCanvasSession private constructor(
                 MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_POINTER_UP,
                 -> {
-                    dispatchPointer(event.actionIndex, pointerUpFn)
-                    dispatchPointer(event.actionIndex, pointerExitFn)
+                    val index = event.actionIndex
+                    // A pointer whose press the session didn't see releases as primary.
+                    val releasedButtons = heldButtons.release(event.getPointerId(index))
+                    repeat(releasedButtons.size) { buttonIndex ->
+                        dispatchPointer(index, pointerUpFn, releasedButtons[buttonIndex])
+                    }
+                    dispatchPointer(index, pointerExitFn)
                     true
                 }
 
                 MotionEvent.ACTION_CANCEL,
                 MotionEvent.ACTION_OUTSIDE,
                 -> {
+                    // Both send exits and no ups. Rive keeps a delivered right or middle press
+                    // through an exit, and ACTION_OUTSIDE doesn't end the gesture, so only
+                    // ACTION_CANCEL forgets held buttons.
+                    if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        heldButtons.forgetAll()
+                    }
                     repeat(event.pointerCount) { index ->
                         dispatchPointer(index, pointerExitFn)
                     }

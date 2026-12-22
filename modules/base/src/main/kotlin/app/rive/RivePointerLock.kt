@@ -13,13 +13,13 @@ import androidx.annotation.RequiresApi
  *    ask, as Android would then never answer.
  * @param answer Tells the state machine whether its ask holds.
  * @param move Moves the locked pointer by a distance in surface pixels.
- * @param press Presses or lifts the locked pointer.
+ * @param press Presses or lifts the buttons of the locked pointer.
  */
 internal class RivePointerLock(
     private val capture: (Boolean) -> Boolean,
     private val answer: (locked: Boolean) -> Unit,
     private val move: (pointerID: Int, x: Float, y: Float) -> Unit,
-    private val press: (pointerID: Int, down: Boolean) -> Unit,
+    private val press: (pointerID: Int, down: Boolean, buttons: List<RivePointerButton>) -> Unit,
 ) {
     /** The pointer of the last mouse press, the only kind Android can capture. */
     var mousePointer: Int? = null
@@ -27,9 +27,15 @@ internal class RivePointerLock(
     /** Whether that mouse still holds a button. */
     var mouseDown = false
 
+    /** The buttons of that mouse's press, which a lock taken during the press lifts. */
+    var mouseButtons: List<RivePointerButton> = RivePointerButton.PRIMARY_ONLY
+
     private var asked: Int? = null
     private var held = false
     private var buttonDown = false
+
+    /** The buttons the locked pointer's press holds, which its release lifts. */
+    private var heldButtons: List<RivePointerButton> = RivePointerButton.PRIMARY_ONLY
 
     /** The pointer whose capture is asked for or held. */
     val pointer: Int?
@@ -58,6 +64,7 @@ internal class RivePointerLock(
         if (hasCapture) {
             held = true
             buttonDown = mouseDown
+            heldButtons = mouseButtons
             answer(true)
         } else if (held || !capture(true)) {
             // A loss before the grant is an earlier capture ending, which made the window drop
@@ -79,7 +86,7 @@ internal class RivePointerLock(
             relative = event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE),
             x = x,
             y = y,
-            buttonDown = event.buttonState != 0,
+            buttonState = event.buttonState,
         )
     }
 
@@ -87,7 +94,7 @@ internal class RivePointerLock(
      * Feeds what one captured event says. Only a mouse reports how far it went, so anything else
      * ends the lock rather than leave a cursor nobody can steer.
      */
-    fun captured(relative: Boolean, x: Float, y: Float, buttonDown: Boolean) {
+    fun captured(relative: Boolean, x: Float, y: Float, buttonState: Int) {
         val pointerID = asked?.takeIf { held } ?: return
         if (!relative) {
             release()
@@ -96,9 +103,14 @@ internal class RivePointerLock(
         if (x != 0f || y != 0f) {
             move(pointerID, x, y)
         }
+        val buttonDown = buttonState != 0
         if (buttonDown != this.buttonDown) {
             this.buttonDown = buttonDown
-            press(pointerID, buttonDown)
+            if (buttonDown) {
+                heldButtons =
+                    RivePointerButton.fromMotionEvent(MotionEvent.TOOL_TYPE_MOUSE, buttonState)
+            }
+            press(pointerID, buttonDown, heldButtons)
         }
     }
 

@@ -3,6 +3,7 @@ package app.rive
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.os.Build
+import android.view.InputDevice
 import android.view.TextureView
 import android.view.View
 import androidx.annotation.RequiresApi
@@ -32,6 +33,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -75,7 +77,8 @@ typealias GetBitmapFun = () -> Bitmap
 /**
  * Controls how a Rive composable participates in Compose pointer input dispatch.
  * - [Consume]: Rive handles pointer events and consumes them, preventing parent/ancestor gesture
- *   detectors (e.g., scroll) from also acting.
+ *   detectors (e.g., scroll) from also acting. This includes right and middle clicks that no state
+ *   machine listener responds to.
  * - [Observe]: Rive handles pointer events but does not consume them. Parent/ancestor gesture
  *   detectors may also react.
  * - [PassThrough]: Rive handles pointer events and also shares them with any sibling composables
@@ -143,6 +146,11 @@ internal fun validateRiveResourceArguments(
  * The composable will advance the state machine and draw the artboard on every frame while the
  * [Lifecycle] is in the [Lifecycle.State.RESUMED] state. It will also handle pointer input events
  * to influence the state machine, such as pointer down, move, and up events.
+ *
+ * With a mouse or touchpad, a right or middle click reaches the state machine only where one of its
+ * listeners responds to that button, as in the Rive Editor. Rive reads the buttons when the first
+ * one is pressed and releases them when the last one is released, so a button pressed while
+ * another is held isn't reported.
  *
  * A Rive composable can enter a settled state, where it stops advancing the state machine. It
  * will be restarted when influenced by other events, such as pointer input or view model instance
@@ -602,34 +610,59 @@ private fun Modifier.rivePointerInput(
     requestPausedFrame: () -> Unit,
 ): Modifier {
     val activeStateMachine = stateMachine ?: return this
-    // Compose can replace the filter during a gesture. Its successor still needs the last
-    // position of each pointer to send exits if Android cancels the gesture.
-    val activePointers = remember(activeStateMachine) {
-        mutableMapOf<Int, RivePointerInputDispatcher.ActivePointer>()
-    }
+    // Compose can replace the filter during a gesture, and its successor continues from the same
+    // pointer state. A new state machine starts with no presses, so releasing a press made before
+    // it sends no ups.
+    val pointers = remember(activeStateMachine) { RivePointerInputState() }
     val stateMachineHandle = activeStateMachine.stateMachineHandle
     return then(
         object : PointerInputModifier {
             override val pointerInputFilter: PointerInputFilter =
                 object : PointerInputFilter() {
                     private val dispatcher =
-                        RivePointerInputDispatcher(activePointers) { type, id, position ->
-                            val pointerFunction = when (type) {
-                                RivePointerCommand.Press -> riveWorker::pointerDown
-                                RivePointerCommand.Release -> riveWorker::pointerUp
-                                RivePointerCommand.Exit -> riveWorker::pointerExit
-                                RivePointerCommand.Cancel -> riveWorker::pointerCancel
-                                RivePointerCommand.Move -> riveWorker::pointerMove
+                        RivePointerInputDispatcher(pointers) { type, id, position, button ->
+                            val width = surfaceWidth.toFloat()
+                            val height = surfaceHeight.toFloat()
+                            when (type) {
+                                RivePointerCommand.Press -> riveWorker.pointerDown(
+                                    stateMachineHandle,
+                                    fit,
+                                    width,
+                                    height,
+                                    id,
+                                    position.x,
+                                    position.y,
+                                    button,
+                                )
+
+                                RivePointerCommand.Release -> riveWorker.pointerUp(
+                                    stateMachineHandle,
+                                    fit,
+                                    width,
+                                    height,
+                                    id,
+                                    position.x,
+                                    position.y,
+                                    button,
+                                )
+
+                                else -> {
+                                    val pointerFunction = when (type) {
+                                        RivePointerCommand.Cancel -> riveWorker::pointerCancel
+                                        RivePointerCommand.Exit -> riveWorker::pointerExit
+                                        else -> riveWorker::pointerMove
+                                    }
+                                    pointerFunction(
+                                        stateMachineHandle,
+                                        fit,
+                                        width,
+                                        height,
+                                        id,
+                                        position.x,
+                                        position.y,
+                                    )
+                                }
                             }
-                            pointerFunction(
-                                stateMachineHandle,
-                                fit,
-                                surfaceWidth.toFloat(),
-                                surfaceHeight.toFloat(),
-                                id,
-                                position.x,
-                                position.y,
-                            )
                         }
 
                     override fun onPointerEvent(
@@ -653,14 +686,28 @@ private fun Modifier.rivePointerInput(
                                 else -> return@traceSection
                             }
 
+                            // Compose reports a stylus's barrel buttons as the event's buttons,
+                            // which every pointer in the event shares. Touchscreen presses are
+                            // always Primary, so a finger beside the stylus ignores them.
+                            val buttons = if (
+                                pointerEvent.motionEvent
+                                    ?.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) == true
+                            ) {
+                                PointerButtons(0)
+                            } else {
+                                pointerEvent.buttons
+                            }
                             pointerEvent.changes.forEach { change ->
+                                dispatcher.onChange(pointerEvent.type, change, buttons)
+                                // After the dispatch, so a lock lifts the buttons Rive received.
                                 if (pointerLock != null && change.type == PointerType.Mouse) {
+                                    val id = change.id.value.toInt()
                                     if (change.pressed && !change.previousPressed) {
-                                        pointerLock.mousePointer = change.id.value.toInt()
+                                        pointerLock.mousePointer = id
+                                        pointerLock.mouseButtons = pointers.pressedButtons(id)
                                     }
                                     pointerLock.mouseDown = change.pressed
                                 }
-                                dispatcher.onChange(pointerEvent.type, change)
                                 if (pointerInputMode == Consume) {
                                     change.consume()
                                 }
@@ -670,17 +717,19 @@ private fun Modifier.rivePointerInput(
                     }
 
                     override fun onCancel() {
-                        // Android cancels the mouse's gesture as it captures the pointer, and
-                        // an exit would end the drag that goes on locked.
-                        pointerLock?.pointer?.let(activePointers::remove)
-                        if (activePointers.isEmpty()) return
+                        // Android cancels the mouse's gesture as it captures the pointer, and a
+                        // cancel or an exit would end the drag that goes on locked. The lock
+                        // lifts its buttons instead.
+                        pointerLock?.pointer?.let(pointers::release)
+                        if (!pointers.hasPendingExits) return
                         try {
                             riveWorker.checkOpen()
                             activeStateMachine.unsettle()
                             dispatcher.cancel()
                         } catch (_: RiveResourceClosedException) {
-                            // Teardown can close the gesture's owner before Compose cancels input.
-                            activePointers.clear()
+                            // Teardown can close the gesture's owner before Compose cancels input,
+                            // so the pending exits are dropped without being sent.
+                            pointers.cancel()
                             return
                         }
                         requestPausedFrame()
@@ -767,19 +816,37 @@ private fun rememberRivePointerLock(
                     )
                 }
             },
-            press = { id, down ->
-                val pointerFunction = if (down) riveWorker::pointerDown else riveWorker::pointerUp
+            press = { id, down, buttons ->
+                val width = surfaceState.width.toFloat()
+                val height = surfaceState.height.toFloat()
                 send {
-                    // A locked pointer stays where the lock froze it, so the position is unread.
-                    pointerFunction(
-                        handle,
-                        currentFit,
-                        surfaceState.width.toFloat(),
-                        surfaceState.height.toFloat(),
-                        id,
-                        0f,
-                        0f,
-                    )
+                    // A locked pointer stays where the lock froze it. Rive reads this position only
+                    // to check for a right or middle button listener there.
+                    for (button in buttons) {
+                        if (down) {
+                            riveWorker.pointerDown(
+                                handle,
+                                currentFit,
+                                width,
+                                height,
+                                id,
+                                0f,
+                                0f,
+                                button,
+                            )
+                        } else {
+                            riveWorker.pointerUp(
+                                handle,
+                                currentFit,
+                                width,
+                                height,
+                                id,
+                                0f,
+                                0f,
+                                button,
+                            )
+                        }
+                    }
                 }
             },
         )
