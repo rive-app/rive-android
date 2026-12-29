@@ -228,15 +228,21 @@ jlong Import(
     uint8_t* bytes,
     jint length,
     RendererType rendererType,
-    rive::FileAssetLoader* assetLoader)
+    rive::FileAssetLoader* assetLoader,
+    uint32_t ffiGrants)
 {
   rive::ImportResult result;
   auto* fileFactory = GetFactory(rendererType);
+  rive::FileImportOptions options;
+  options.ffiGrants = ffiGrants;
   auto* file = rive::File::import(
                    rive::Span<const uint8_t>(bytes, length),
                    fileFactory,
                    &result,
-                   assetLoader)
+                   assetLoader,
+                   nullptr,
+                   false,
+                   options)
                    // Release the RCP to a raw pointer.
                    // We will un-ref when deleting the file.
                    .release();

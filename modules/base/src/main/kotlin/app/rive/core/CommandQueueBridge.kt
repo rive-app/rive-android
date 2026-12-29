@@ -34,7 +34,25 @@ interface CommandQueueBridge {
      * @return The provisional file handle, whose success is confirmed asynchronously.
      */
     fun cppLoadFile(pointer: Long, requestID: Long, bytes: ByteArray, deferDecoding: Boolean): Long
+
+    /**
+     * Like [cppLoadFile], granting the file's scripts the runtime extensions in [grantSetId].
+     *
+     * @param grantSetId A Rive Runtime Extension grant set the caller keeps alive until the file is
+     *    deleted, then releases with [cppReleaseRuntimeExtensionGrants].
+     */
+    fun cppLoadFileWithRuntimeExtensionGrants(
+        pointer: Long,
+        requestID: Long,
+        bytes: ByteArray,
+        deferDecoding: Boolean,
+        grantSetId: Int,
+    ): Long
+
     fun cppDeleteFile(pointer: Long, requestID: Long, fileHandle: Long)
+
+    /** Releases a runtime extension grant set on the command server, after earlier commands. */
+    fun cppReleaseRuntimeExtensionGrants(pointer: Long, grantSetId: Int)
 
     fun cppGetArtboardNames(pointer: Long, requestID: Long, fileHandle: Long)
 
@@ -616,7 +634,16 @@ internal class CommandQueueJNIBridge : CommandQueueBridge {
         bytes: ByteArray,
         deferDecoding: Boolean,
     ): Long
+    external override fun cppLoadFileWithRuntimeExtensionGrants(
+        pointer: Long,
+        requestID: Long,
+        bytes: ByteArray,
+        deferDecoding: Boolean,
+        grantSetId: Int,
+    ): Long
+
     external override fun cppDeleteFile(pointer: Long, requestID: Long, fileHandle: Long)
+    external override fun cppReleaseRuntimeExtensionGrants(pointer: Long, grantSetId: Int)
 
     external override fun cppGetArtboardNames(pointer: Long, requestID: Long, fileHandle: Long)
 

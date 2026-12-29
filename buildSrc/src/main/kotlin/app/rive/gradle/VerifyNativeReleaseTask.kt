@@ -128,7 +128,7 @@ internal class NativeReleaseVerifier(private val inspect: (File) -> String) {
      * Interprets llvm-readelf JSON and applies the release symbol and metadata policy.
      *
      * @param json The inspection output for one ELF library.
-     * @param isRive Whether the JNI-only export policy applies to this library.
+     * @param isRive Whether the JNI + runtime extension ABI export policy applies to this library.
      * @return All policy violations found in the inspected library.
      */
     private fun verifyLibrary(json: String, isRive: Boolean): List<String> {
@@ -169,8 +169,11 @@ internal class NativeReleaseVerifier(private val inspect: (File) -> String) {
                 ((it["Section"] as Map<*, *>)["Value"] as Number).toLong() != 0L &&
                     it.label("Binding") in setOf("Global", "Weak")
             }.map { it.label("Name") }.toSet()
+            // Rive Runtime Extension libraries link against the AnimaScript FFI C ABI
+            // (rive/wasm/ffi_abi.h) exported from librive-android.
             val unexpected = exports.filter {
-                it != "JNI_OnLoad" && !it.startsWith("Java_app_rive_")
+                it != "JNI_OnLoad" && !it.startsWith("Java_app_rive_") &&
+                    !it.startsWith("rive_ffi_")
             }.sorted()
             if (unexpected.isNotEmpty()) {
                 errors +=
@@ -180,6 +183,9 @@ internal class NativeReleaseVerifier(private val inspect: (File) -> String) {
             if (exports.none { it.startsWith("Java_app_rive_") }) {
                 errors +=
                     "missing Java_app_rive_* exports"
+            }
+            if ("rive_ffi_register_extension" !in exports) {
+                errors += "missing rive_ffi_register_extension export (Rive Runtime Extension ABI)"
             }
         }
         return errors

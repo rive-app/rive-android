@@ -2,6 +2,10 @@
     global:
         JNI_OnLoad;
         Java_app_rive_*;
+        /* AnimaScript FFI C ABI (rive/wasm/ffi_abi.h) for Rive Runtime Extension
+           libraries, which link against librive-android. Builds without the
+           AnimaScript (WASM) VM export failing stubs (wasm_ffi_stub.cpp). */
+        rive_ffi_*;
     local:
         *;
 };

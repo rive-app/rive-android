@@ -25,7 +25,8 @@ extern "C"
       jbyteArray bytes,
       jint length,
       jint type,
-      jlong fileAssetLoader)
+      jlong fileAssetLoader,
+      jint runtimeExtensionGrantSet)
   {
     auto rendererType = static_cast<RendererType>(type);
     auto* assetLoader = reinterpret_cast<rive::FileAssetLoader*>(
@@ -36,7 +37,8 @@ extern "C"
         reinterpret_cast<uint8_t*>(byte_array),
         length,
         rendererType,
-        assetLoader);
+        assetLoader,
+        static_cast<uint32_t>(runtimeExtensionGrantSet));
     env->ReleaseByteArrayElements(bytes, byte_array, JNI_ABORT);
     return reinterpret_cast<jlong>(file);
   }
@@ -58,8 +60,10 @@ extern "C"
     return reinterpret_cast<jlong>(artboard.release());
   }
 
-  JNIEXPORT void JNICALL
-  Java_app_rive_runtime_kotlin_core_File_cppDelete(JNIEnv*, jobject, jlong ref)
+  JNIEXPORT void JNICALL Java_app_rive_runtime_kotlin_core_File_cppDeleteFile(
+      JNIEnv*,
+      jobject,
+      jlong ref)
   {
     auto file = reinterpret_cast<rive::File*>(ref);
     // Because files are created as an RCP type that has been released, we

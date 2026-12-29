@@ -19,7 +19,9 @@ import app.rive.core.FileHandle
 import app.rive.core.RiveWorker
 import app.rive.core.SuspendLazy
 import app.rive.runtime.kotlin.core.File.Enum
+import app.rive.runtime.kotlin.core.RiveRuntimeExtensions
 import app.rive.runtime.kotlin.core.ViewModel.Property
+import app.rive.runtime.kotlin.core.errors.RiveRuntimeExtensionException
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +110,42 @@ class RiveFile internal constructor(val fileHandle: FileHandle, val riveWorker: 
             source: RiveFileSource,
             riveWorker: RiveWorker,
             deferDecoding: Boolean = false,
+        ): RiveFile = load(source, riveWorker, deferDecoding, emptyList())
+
+        /**
+         * Loads a [RiveFile] whose scripts may call the named Rive Runtime Extensions.
+         *
+         * Same as [load] without grants, plus [runtimeExtensionGrants]: the names of runtime
+         * extensions (e.g. `"rive.battery"`, registered first with
+         * [RiveRuntimeExtensions.register]) this file's scripts may call. The grant lasts until the
+         * file is closed.
+         *
+         * @param source The source of the Rive file.
+         * @param riveWorker The Rive worker that owns the file.
+         * @param deferDecoding Lazily decode eligible contents on first use. Defaults to false.
+         * @param runtimeExtensionGrants Runtime extension names granted to this file.
+         * @return The loaded Rive file.
+         * @throws RiveRuntimeExtensionException If [runtimeExtensionGrants] is non-empty and this
+         *    build does not include the AnimaScript (WASM) scripting VM.
+         * @throws RiveFileException If the file cannot be loaded by the Rive worker.
+         * @throws RiveResourceClosedException If [riveWorker] has been disposed.
+         * @throws Resources.NotFoundException If a raw resource source cannot be found.
+         * @throws IOException If a raw resource source cannot be read.
+         * @throws CancellationException If the coroutine is cancelled before loading completes.
+         */
+        @Throws(
+            RiveRuntimeExtensionException::class,
+            RiveFileException::class,
+            RiveResourceClosedException::class,
+            Resources.NotFoundException::class,
+            IOException::class,
+            CancellationException::class
+        )
+        suspend fun load(
+            source: RiveFileSource,
+            riveWorker: RiveWorker,
+            deferDecoding: Boolean = false,
+            runtimeExtensionGrants: List<String>,
         ): RiveFile {
             RiveLog.d(FILE_TAG) { "Loading Rive file from source: $source" }
             riveWorker.acquire(FILE_TAG)
@@ -126,7 +164,11 @@ class RiveFile internal constructor(val fileHandle: FileHandle, val riveWorker: 
                 RiveLog.v(FILE_TAG) {
                     "Loaded Rive file bytes from source: $source; sending to Rive worker"
                 }
-                val fileHandle = riveWorker.loadFile(fileBytes, deferDecoding)
+                val fileHandle = if (runtimeExtensionGrants.isEmpty()) {
+                    riveWorker.loadFile(fileBytes, deferDecoding)
+                } else {
+                    riveWorker.loadFile(fileBytes, deferDecoding, runtimeExtensionGrants)
+                }
 
                 RiveLog.d(FILE_TAG) { "Loaded Rive file from source: $source; $fileHandle" }
                 RiveFile(fileHandle, riveWorker)
@@ -440,7 +482,30 @@ fun rememberRiveFile(
     source: RiveFileSource,
     riveWorker: RiveWorker,
     deferDecoding: Boolean = false,
-): Result<RiveFile> = key(source, riveWorker) {
+): Result<RiveFile> = rememberRiveFile(source, riveWorker, deferDecoding, emptyList())
+
+/**
+ * Loads a [RiveFile] whose scripts may call the named Rive Runtime Extensions.
+ *
+ * Same as [rememberRiveFile] without grants, plus [runtimeExtensionGrants]: the names of host
+ * extensions (e.g. `"rive.battery"`, registered first with [RiveRuntimeExtensions.register]) this
+ * file's scripts may call. Changing the list reloads the file. Loading fails with a
+ * [RiveRuntimeExtensionException] in the returned error when the list is non-empty and this build
+ * does not include the AnimaScript (WASM) scripting VM.
+ *
+ * @param source The source of the Rive file, which can be a byte array or a raw resource ID.
+ * @param riveWorker The Rive worker that owns the file.
+ * @param deferDecoding Lazily decode eligible contents on first use. Defaults to false.
+ * @param runtimeExtensionGrants Runtime extension names granted to this file.
+ * @return The [Result] of loading the Rive file.
+ */
+@Composable
+fun rememberRiveFile(
+    source: RiveFileSource,
+    riveWorker: RiveWorker,
+    deferDecoding: Boolean = false,
+    runtimeExtensionGrants: List<String>,
+): Result<RiveFile> = key(source, riveWorker, runtimeExtensionGrants) {
     // Snapshot state keeps the eager choice across recompositions without leaking changes from
     // abandoned compositions. A source or worker change resets it through the enclosing key.
     var loadDeferred by remember { mutableStateOf(deferDecoding) }
@@ -450,7 +515,7 @@ fun rememberRiveFile(
     key(effectiveDeferDecoding) {
         produceState<Result<RiveFile>>(Result.Loading) {
             val file = try {
-                RiveFile.load(source, riveWorker, effectiveDeferDecoding)
+                RiveFile.load(source, riveWorker, effectiveDeferDecoding, runtimeExtensionGrants)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {

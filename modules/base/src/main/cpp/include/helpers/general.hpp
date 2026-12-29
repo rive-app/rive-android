@@ -39,11 +39,15 @@ extern JavaVM* g_JVM;
 extern long g_sdkVersion;
 void SetSDKVersion();
 void LogReferenceTables();
+// ffiGrants is a Rive Runtime Extension grant set id
+// (rive_ffi_create_grant_set); 0 grants no extensions. It must outlive the
+// imported file.
 jlong Import(
     uint8_t*,
     jint,
     RendererType = RendererType::Rive,
-    rive::FileAssetLoader* = nullptr);
+    rive::FileAssetLoader* = nullptr,
+    uint32_t ffiGrants = 0);
 
 rive::Fit GetFit(uint8_t ordinal);
 rive::Fit GetFit(JNIEnv*, jobject);

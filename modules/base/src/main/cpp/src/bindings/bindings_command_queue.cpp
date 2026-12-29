@@ -25,6 +25,7 @@
 #include "rive/file.hpp"
 #include "rive/input/focus_manager.hpp"
 #include "rive/renderer/rive_render_image.hpp"
+#include "rive/wasm/ffi_abi.h"
 
 #if defined(RIVE_CANVAS) && defined(RIVE_ORE)
 #include "rive/renderer/cmd/deferred_host.hpp"
@@ -2148,19 +2149,22 @@ extern "C"
     commandQueue->setDeferredEnabled(static_cast<bool>(enabled));
   }
 
-  JNIEXPORT jlong JNICALL Java_app_rive_core_CommandQueueJNIBridge_cppLoadFile(
+  static jlong LoadFile(
       JNIEnv* env,
-      jobject,
       jlong ref,
       jlong requestID,
       jbyteArray bytes,
-      jboolean deferDecoding)
+      jboolean deferDecoding,
+      uint32_t runtimeExtensionGrantSet)
   {
     auto* commandQueue = reinterpret_cast<CommandQueueWithThread*>(ref);
     auto byteVec = ByteArrayToUint8Vec(env, bytes);
 
     rive::FileImportOptions importOptions;
     importOptions.deferDecoding = static_cast<bool>(deferDecoding);
+    // The grant set is owned by the Kotlin CommandQueue, which releases it
+    // through cppReleaseRuntimeExtensionGrants after deleting the file.
+    importOptions.ffiGrants = runtimeExtensionGrantSet;
     auto fileHandle = commandQueue->loadFile(
         std::move(byteVec),
         nullptr,
@@ -2171,6 +2175,52 @@ extern "C"
         std::move(importOptions));
 
     return longFromHandle(fileHandle);
+  }
+
+  JNIEXPORT jlong JNICALL Java_app_rive_core_CommandQueueJNIBridge_cppLoadFile(
+      JNIEnv* env,
+      jobject,
+      jlong ref,
+      jlong requestID,
+      jbyteArray bytes,
+      jboolean deferDecoding)
+  {
+    return LoadFile(env, ref, requestID, bytes, deferDecoding, 0);
+  }
+
+  JNIEXPORT jlong JNICALL
+  Java_app_rive_core_CommandQueueJNIBridge_cppLoadFileWithRuntimeExtensionGrants(
+      JNIEnv* env,
+      jobject,
+      jlong ref,
+      jlong requestID,
+      jbyteArray bytes,
+      jboolean deferDecoding,
+      jint runtimeExtensionGrantSet)
+  {
+    return LoadFile(
+        env,
+        ref,
+        requestID,
+        bytes,
+        deferDecoding,
+        static_cast<uint32_t>(runtimeExtensionGrantSet));
+  }
+
+  JNIEXPORT void JNICALL
+  Java_app_rive_core_CommandQueueJNIBridge_cppReleaseRuntimeExtensionGrants(
+      JNIEnv*,
+      jobject,
+      jlong ref,
+      jint runtimeExtensionGrantSet)
+  {
+    auto* commandQueue = reinterpret_cast<CommandQueueWithThread*>(ref);
+    auto grantSet = static_cast<uint32_t>(runtimeExtensionGrantSet);
+    // Scripts look the grant set up while they run on the command server, so
+    // release it there, in order after the file's queued deletion.
+    commandQueue->runOnce([grantSet](rive::CommandServer*) {
+      rive_ffi_release_grant_set(grantSet);
+    });
   }
 
   JNIEXPORT void JNICALL Java_app_rive_core_CommandQueueJNIBridge_cppDeleteFile(

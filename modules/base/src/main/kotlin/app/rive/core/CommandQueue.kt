@@ -54,13 +54,16 @@ import app.rive.rememberRiveWorker
 import app.rive.requireCompatibleWith
 import app.rive.riveFocusStateOf
 import app.rive.runtime.kotlin.core.File.Enum
+import app.rive.runtime.kotlin.core.RiveRuntimeExtensions
 import app.rive.runtime.kotlin.core.ViewModel
+import app.rive.runtime.kotlin.core.errors.RiveRuntimeExtensionException
 import app.rive.semantics.SemanticActionType
 import app.rive.semantics.SemanticTreeModel
 import app.rive.semantics.SemanticsDiff
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
@@ -547,6 +550,10 @@ class CommandQueue internal constructor(
                 shutdownComplete.countDown()
                 return@Thread
             }
+
+            // The command server has joined and its files are gone; release their grants.
+            fileGrantSets.values.forEach(RiveRuntimeExtensions::destroyGrantSet)
+            fileGrantSets.clear()
 
             try {
                 listeners.close()
@@ -1210,6 +1217,76 @@ class CommandQueue internal constructor(
         }
 
     /**
+     * Loads a Rive file whose scripts may call the named Rive Runtime Extensions, and suspends
+     * until the command server confirms the load.
+     *
+     * The extensions must be registered first with [RiveRuntimeExtensions.register]. The grant
+     * lasts until the file is deleted with [deleteFile].
+     *
+     * @param bytes The bytes of the Rive file to load.
+     * @param deferDecoding Whether eligible file contents decode on first use instead of at import.
+     * @param runtimeExtensionGrants Names of the runtime extensions (e.g. `"rive.battery"`) granted
+     *    to this file's scripts. An empty list behaves like [loadFile] without grants.
+     * @return A [FileHandle] that represents the loaded Rive file.
+     * @throws RiveRuntimeExtensionException If [runtimeExtensionGrants] is non-empty and this build
+     *    does not include the AnimaScript (WASM) scripting VM.
+     * @throws RiveFileException If the file could not be loaded.
+     * @throws RiveResourceClosedException If this command queue has been disposed.
+     * @throws CancellationException If the coroutine is cancelled before the operation completes.
+     */
+    @Throws(
+        RiveRuntimeExtensionException::class,
+        RiveFileException::class,
+        RiveResourceClosedException::class,
+        CancellationException::class
+    )
+    suspend fun loadFile(
+        bytes: ByteArray,
+        deferDecoding: Boolean,
+        runtimeExtensionGrants: List<String>,
+    ): FileHandle {
+        if (runtimeExtensionGrants.isEmpty()) return loadFile(bytes, deferDecoding)
+        val pointer = requireNativePointer()
+        val grantSetId = RiveRuntimeExtensions.createGrantSet(runtimeExtensionGrants)
+        // Whoever claims the grant set first owns it: the submitted file (released by
+        // deleteFile, which also performs cancellation cleanup) or this function's failure path.
+        val claimed = AtomicBoolean(false)
+        val submittedHandle = AtomicLong(0L)
+        return try {
+            suspendNativeResourceRequest(::deleteFile) { requestID ->
+                // If the caller already gave up, load without grants; the result is deleted.
+                val grants = if (claimed.compareAndSet(false, true)) grantSetId else 0
+                val handle = bridge.cppLoadFileWithRuntimeExtensionGrants(
+                    pointer,
+                    requestID,
+                    bytes,
+                    deferDecoding,
+                    grants
+                )
+                if (grants != 0) {
+                    fileGrantSets[handle] = grants
+                    submittedHandle.set(handle)
+                }
+                FileHandle(handle)
+            }
+        } catch (t: Throwable) {
+            if (claimed.compareAndSet(false, true)) {
+                // Never submitted, so nothing else references the grant set.
+                RiveRuntimeExtensions.destroyGrantSet(grantSetId)
+            } else if (t !is CancellationException) {
+                // A failed import has already been processed by the server, so no script uses
+                // the grant set. Release it unless deleteFile already did.
+                val handle = submittedHandle.get()
+                if (handle == 0L || fileGrantSets.remove(handle) != null) {
+                    RiveRuntimeExtensions.destroyGrantSet(grantSetId)
+                }
+            }
+            // On cancellation after submission, deleteFile releases the file and its grants.
+            throw t
+        }
+    }
+
+    /**
      * Callback when a Rive file is loaded successfully, from [loadFile].
      *
      * @param requestID The request ID used when loading the file, used to complete the
@@ -1233,11 +1310,20 @@ class CommandQueue internal constructor(
      * @throws RiveResourceClosedException If this command queue has been disposed.
      */
     @Throws(RiveResourceClosedException::class)
-    fun deleteFile(fileHandle: FileHandle) = bridge.cppDeleteFile(
-        requireNativePointer(),
-        nextRequestID.getAndIncrement(),
-        fileHandle.handle
-    )
+    fun deleteFile(fileHandle: FileHandle) {
+        val pointer = requireNativePointer()
+        bridge.cppDeleteFile(pointer, nextRequestID.getAndIncrement(), fileHandle.handle)
+        // Released on the command server after the deletion queued above.
+        fileGrantSets.remove(fileHandle.handle)?.let { grantSetId ->
+            bridge.cppReleaseRuntimeExtensionGrants(pointer, grantSetId)
+        }
+    }
+
+    /**
+     * Runtime extension grant sets owned by loaded files, keyed by file handle. Entries are added
+     * by [loadFile] with grants and released by [deleteFile] or command queue disposal.
+     */
+    private val fileGrantSets = ConcurrentHashMap<Long, Int>()
 
     /**
      * Query the file for available artboard names. Returns on [onArtboardsListed].

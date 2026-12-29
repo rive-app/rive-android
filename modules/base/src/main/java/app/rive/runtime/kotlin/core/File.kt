@@ -4,6 +4,7 @@ import androidx.annotation.OpenForTesting
 import androidx.annotation.VisibleForTesting
 import app.rive.runtime.kotlin.core.errors.ArtboardException
 import app.rive.runtime.kotlin.core.errors.RiveException
+import app.rive.runtime.kotlin.core.errors.RiveRuntimeExtensionException
 import app.rive.runtime.kotlin.core.errors.ViewModelException
 import java.util.concurrent.locks.ReentrantLock
 
@@ -31,13 +32,37 @@ import java.util.concurrent.locks.ReentrantLock
  * @param fileAssetLoader An optional [FileAssetLoader] to use when loading external assets (images,
  *    fonts, audio) referenced by this file. If it is not provided you will not be able to load
  *    external assets.
+ * @param runtimeExtensionGrants Names of the Rive Runtime Extensions (e.g. `"rive.battery"`) this
+ *    file's scripts may call. Extensions must be registered first with
+ *    [RiveRuntimeExtensions.register]. The grant is released together with this file.
+ * @throws RiveRuntimeExtensionException If [runtimeExtensionGrants] is non-empty and this build
+ *    does not include the AnimaScript (WASM) scripting VM.
  */
 @OpenForTesting
 class File(
     bytes: ByteArray,
-    val rendererType: RendererType = Rive.defaultRendererType,
-    fileAssetLoader: FileAssetLoader? = null,
+    val rendererType: RendererType,
+    fileAssetLoader: FileAssetLoader?,
+    runtimeExtensionGrants: List<String>,
 ) : NativeObject(NULL_POINTER) {
+    /**
+     * Loads a file without runtime extension grants.
+     *
+     * @param bytes The bytes of the .riv file.
+     * @param rendererType The [RendererType] to use when rendering this file.
+     * @param fileAssetLoader An optional [FileAssetLoader] for external assets.
+     */
+    constructor(
+        bytes: ByteArray,
+        rendererType: RendererType = Rive.defaultRendererType,
+        fileAssetLoader: FileAssetLoader? = null,
+    ) : this(bytes, rendererType, fileAssetLoader, emptyList())
+
+    /**
+     * Grant set from [RiveRuntimeExtensions.createGrantSet]; 0 when none. Released in [cppDelete].
+     */
+    private var runtimeExtensionGrantSet: Int = 0
+
     init {
         // Set the correct renderer type and make sure we make this a dependency.
         // In fact, when importing a file, the FileAssetLoader rcp is incremented and Kotlin
@@ -48,12 +73,20 @@ class File(
             dependencies.add(it)
         }
 
-        cppPointer = import(
-            bytes,
-            bytes.size,
-            rendererType.value,
-            fileAssetLoader?.cppPointer ?: NULL_POINTER
-        )
+        val grantSet = RiveRuntimeExtensions.createGrantSet(runtimeExtensionGrants)
+        cppPointer = try {
+            import(
+                bytes,
+                bytes.size,
+                rendererType.value,
+                fileAssetLoader?.cppPointer ?: NULL_POINTER,
+                grantSet
+            )
+        } catch (e: Throwable) {
+            RiveRuntimeExtensions.destroyGrantSet(grantSet)
+            throw e
+        }
+        runtimeExtensionGrantSet = grantSet
         refs.incrementAndGet()
     }
 
@@ -85,6 +118,7 @@ class File(
         length: Int,
         rendererType: Int,
         fileAssetLoaderPointer: Long,
+        runtimeExtensionGrantSet: Int,
     ): Long
 
     private external fun cppArtboardByName(cppPointer: Long, name: String): Long
@@ -108,7 +142,14 @@ class File(
         artboardPointer: Long,
     ): Long
 
-    external override fun cppDelete(pointer: Long)
+    private external fun cppDeleteFile(pointer: Long)
+
+    override fun cppDelete(pointer: Long) {
+        cppDeleteFile(pointer)
+        // Scripts look grants up while they run, so release them only after the file is gone.
+        RiveRuntimeExtensions.destroyGrantSet(runtimeExtensionGrantSet)
+        runtimeExtensionGrantSet = 0
+    }
 
     /**
      * Get the first (i.e. the default) artboard in the file.
