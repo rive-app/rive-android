@@ -4,7 +4,7 @@
 
 `buildSrc/src/main/kotlin` is Gradle's conventional directory for Kotlin build logic. Gradle compiles it automatically and exposes its classes to the project build scripts. Tests live in `buildSrc/src/test/kotlin`.
 
-The check rejects ELF TLS relocations in the Rive library because Android versions below API 29 cannot load them. It also rejects full symbol tables, DWARF debug sections, and unexpected Rive dynamic exports. It also requires the JNI exports, build IDs, runtime unwind information, and one Rive and libc++ library per requested ABI. The export policy matches `modules/base/src/main/cpp/rive-android.map.txt` and must be updated deliberately if the library gains a new public native interface.
+The check rejects ELF TLS relocations in the Rive library because Android versions below API 29 cannot load them. It also rejects full symbol tables, DWARF debug sections, and unexpected Rive dynamic exports. It also requires the JNI and runtime extension exports, build IDs, runtime unwind information, and one Rive and libc++ library per requested ABI. The export policy matches `modules/base/src/main/cpp/rive-android.map.txt` and must be updated deliberately if the library gains a new public native interface.
 
 AGP can warn and package an unstripped library when stripping fails. Checking the finished AAR makes that a publication failure. Keep the linker version script as well: stripping alone does not remove exported core symbols.
 

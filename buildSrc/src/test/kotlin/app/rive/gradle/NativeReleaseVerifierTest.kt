@@ -38,10 +38,11 @@ class NativeReleaseVerifierTest {
             int rive_internal(void) { return 42; }
             int JNI_OnLoad(void) { return rive_internal(); }
             int Java_app_rive_test(void) { return rive_internal(); }
+            int rive_ffi_register_extension(void) { return rive_internal(); }
             """.trimIndent()
         )
         val script = directory.resolve("exports.map")
-        script.writeText("{ global: JNI_OnLoad; Java_app_rive_*; local: *; };\n")
+        script.writeText("{ global: JNI_OnLoad; Java_app_rive_*; rive_ffi_*; local: *; };\n")
         for (restricted in listOf(true, false)) {
             val name = if (restricted) "restricted" else "exported"
             val command = mutableListOf(
@@ -73,7 +74,7 @@ class NativeReleaseVerifierTest {
         )
     }
 
-    /** Accepts a properly stripped release with JNI-only exports. */
+    /** Accepts a properly stripped release with only JNI and extension ABI exports. */
     @Test
     fun strippedRelease() {
         assertEquals(emptyList(), checkArchive())
@@ -103,7 +104,8 @@ class NativeReleaseVerifierTest {
         val source = directory.resolve("tls.c")
         source.writeText(
             "static __thread int value; int JNI_OnLoad(void) { return 1; } " +
-                "int *Java_app_rive_test(void) { return &value; }"
+                "int *Java_app_rive_test(void) { return &value; } " +
+                "int rive_ffi_register_extension(void) { return 1; }"
         )
         run(
             listOf(
@@ -126,6 +128,29 @@ class NativeReleaseVerifierTest {
         val errors = checkArchive(rive = "exported-stripped.so").joinToString("\n")
         assertTrue(errors.contains("unexpected dynamic exports: rive_internal"))
         assertFalse(errors.contains("unstripped sections"))
+    }
+
+    /** Rejects a library that extension libraries could not link against. */
+    @Test
+    fun missingExtensionAbi() {
+        val source = directory.resolve("no-ffi.c")
+        source.writeText(
+            "int JNI_OnLoad(void) { return 1; } int Java_app_rive_test(void) { return 1; }"
+        )
+        run(
+            listOf(
+                tool("clang"), "--target=aarch64-linux-android21", "-shared", "-nostdlib",
+                "-fPIC", "-funwind-tables", "-Wl,--build-id=sha1", "-s",
+                source.path, "-o", directory.resolve("no-ffi.so").path
+            )
+        )
+        assertEquals(
+            listOf(
+                "jni/arm64-v8a/librive-android.so: " +
+                    "missing rive_ffi_register_extension export (Rive Runtime Extension ABI)"
+            ),
+            checkArchive(rive = "no-ffi.so")
+        )
     }
 
     /** Rejects archives missing the runtime library. */
